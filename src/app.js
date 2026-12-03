@@ -1158,6 +1158,7 @@
   async function testOn() {
     if (T.on) return true;
     const refuse = (text) => { $('test-on').checked = false; testMsg(text, true); return false; };
+    const IN_CLAUDE = 'Pages inside Claude cannot use a microphone. Open the trainer at its own web address to use test mode.';
     if (!A.init()) return refuse('This browser has no Web Audio, so test mode cannot run.');
     try { await A.ctx.resume(); } catch (e) { /* resumes on Play */ }
     const ctx = A.ctx;
@@ -1165,11 +1166,11 @@
     an.fftSize = 2048; an.smoothingTimeConstant = 0;
     if (window.__ctSim) { T.simBus = ctx.createGain(); T.simBus.connect(an); } // self-test: a scripted player instead of a microphone
     else {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return refuse('This page cannot reach a microphone here. Open the standalone copy of the trainer in a browser tab to use test mode.');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return refuse(window.claude ? IN_CLAUDE : 'This browser cannot reach a microphone on this page. Test mode needs an https or localhost address.');
       try {
         T.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
       } catch (e) {
-        return refuse('The microphone is blocked here. Pages inside Claude never get it: open the standalone copy of the trainer in a browser tab. If you are already there, allow the microphone for this page and tick the box again.');
+        return refuse(window.claude ? IN_CLAUDE : 'The microphone is blocked. Allow it for this site in the browser\'s address bar, then tick the box again.');
       }
       T.src = ctx.createMediaStreamSource(T.stream);
       T.src.connect(an);
