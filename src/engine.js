@@ -426,22 +426,24 @@
     return map;
   }
 
-  function materialIvs(ch, material) {
+  // 'tone' is one note of the chord: tone 0 the root, 1 the 3rd, 2 the 5th, 3 the 7th (the root again on a triad).
+  function materialIvs(ch, material, tone) {
+    if (material === 'tone') return [ch.arp[tone] != null ? ch.arp[tone] : ch.arp[0]];
     if (material === 'triad') return ch.triad;
     if (material === 'scale') return ch.scale.ivs;
     return ch.arp;
   }
 
-  function availPitches(ch, material, pmap) {
-    const pcs = new Set(materialIvs(ch, material).map((iv) => mod(ch.rootPc + iv, 12)));
+  function availPitches(ch, material, pmap, tone) {
+    const pcs = new Set(materialIvs(ch, material, tone).map((iv) => mod(ch.rootPc + iv, 12)));
     return Array.from(pmap.keys()).filter((p) => pcs.has(mod(p, 12))).sort((a, b) => a - b);
   }
 
   // Dots to draw on the fretboard for one chord.
-  function chordDots(ch, material, pos, span) {
+  function chordDots(ch, material, pos, span, tone) {
     const pmap = positionMap(pos, span);
     const arpSet = new Set(ch.arp);
-    return availPitches(ch, material, pmap).map((p) => {
+    return availPitches(ch, material, pmap, tone).map((p) => {
       const loc = pmap.get(p);
       const iv = mod(p - ch.rootPc, 12);
       return { pitch: p, s: loc.s, f: loc.f, iv, root: iv === 0, chordTone: arpSet.has(iv) };
@@ -519,7 +521,7 @@
         const ci = chordIndexAt(bar, t);
         const ch = bar.chords[ci];
         let avail = cache.get(ch);
-        if (!avail) { avail = availPitches(ch, opts.material, pmap); cache.set(ch, avail); }
+        if (!avail) { avail = availPitches(ch, opts.material, pmap, opts.startTone); cache.set(ch, avail); }
         if (!avail.length) continue;
         const key = b + ':' + ci;
         if (key !== hereKey) { hereKey = key; hereAt = 0; } else hereAt++;
@@ -997,8 +999,18 @@
   };
   SONGS.forEach((song) => { song.style = SONG_STYLE[song.id] || 'swing'; });
 
+  // Short vamps to drill one chord type or one cadence. They behave like tunes.
+  const DRILLS = [
+    { id: 'drill-maj', title: 'One chord: Cmaj7', key: 'C', chart: 'Cmaj7 | % | % | %' },
+    { id: 'drill-min', title: 'One chord: Dm7', key: 'C', chart: 'Dm7 | % | % | %' },
+    { id: 'drill-dom', title: 'One chord: G7', key: 'C', chart: 'G7 | % | % | %' },
+    { id: 'drill-251', title: 'Major 2-5-1: Dm7 G7 Cmaj7', key: 'C', chart: 'Dm7 | G7 | Cmaj7 | %' },
+    { id: 'drill-hdim', title: 'One chord: Dm7b5', key: 'Cm', chart: 'Dm7b5 | % | % | %' },
+    { id: 'drill-m251', title: 'Minor 2-5-1: Dm7b5 G7 Cm6', key: 'Cm', chart: 'Dm7b5 | G7 | Cm6 | %' },
+  ].map((d) => Object.assign({ beatsPerBar: 4, style: 'swing', drill: true }, d));
+
   const api = {
-    TPB, TUNING, SUBDIV, SCALES, DEGREE_LABELS, SONGS, mod,
+    TPB, TUNING, SUBDIV, SCALES, DEGREE_LABELS, SONGS, DRILLS, mod,
     scaleOptions,
     parseNoteName, parseChord, parseChart, keyInfo, keyNameFor, makeSpeller,
     analyze, positionMap, chordDots, generateLine, buildBacking,

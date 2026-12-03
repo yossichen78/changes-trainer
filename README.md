@@ -7,6 +7,15 @@ tab, and plays a backing track with a click.
 
 It is one self-contained web page: no framework, no server, no dependencies.
 
+Live at https://yossichen78.github.io/changes-trainer/
+
+What it does beyond that: single notes, triads, arpeggios and scales; lines that
+restart on each chord or connect through the changes; lead-in notes and
+enclosures; a choice of scale per chord; swing, bossa and ballad backing; a speed
+trainer; saved exercises and templates; a microphone test mode; and a course of
+167 one-minute steps from one note on one chord to whole tunes, with progress
+kept in the browser.
+
 ## Layout
 
 | Path | What it is |

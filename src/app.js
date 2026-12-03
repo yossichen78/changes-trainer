@@ -32,6 +32,7 @@
     songId: 'autumn-leaves', transpose: 0, tempo: 96, countIn: true, click24: false, swing: false,
     material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth', pos: 5, span: 5,
     approach: 'none', domRule: 'chart', scalePicks: {}, style: 'auto',
+    course: { cur: null, done: {} },
     labels: 'deg', loop: null, tabFull: false,
     vol: { click: 0.7, chords: 0.55, bass: 0.6, line: 0.7 }, custom: [],
     trainer: { on: false, from: 80, to: 140, step: 5 },
@@ -72,13 +73,19 @@
     S.span = [4, 5, 6].includes(+S.span) ? +S.span : 5;
     S.startTone = clamp(Math.round(+S.startTone) || 0, 0, 3);
     S.dir = [1, -1, 2, -2].includes(+S.dir) ? +S.dir : 1;
-    if (!['arp', 'triad', 'scale'].includes(S.material)) S.material = 'arp';
+    if (!['tone', 'arp', 'triad', 'scale'].includes(S.material)) S.material = 'arp';
     if (!['restart', 'connect'].includes(S.mode)) S.mode = 'restart';
     if (!['whole', 'half', 'quarter', 'eighth', 'triplet', 'sixteenth'].includes(S.subdiv)) S.subdiv = 'eighth';
     if (!['deg', 'note'].includes(S.labels)) S.labels = 'deg';
     if (!['continue', 'same'].includes(S.repeat)) S.repeat = 'continue';
     if (!['none', 'below', 'enclosure'].includes(S.approach)) S.approach = 'none';
     if (!['auto', 'swing', 'bossa', 'ballad'].includes(S.style)) S.style = 'auto';
+    const cz = S.course && typeof S.course === 'object' ? S.course : {};
+    S.course = { cur: typeof cz.cur === 'string' ? cz.cur : null, done: {} };
+    if (cz.done && typeof cz.done === 'object') Object.keys(cz.done).slice(0, 600).forEach((id) => {
+      const d = cz.done[id];
+      if (d && typeof d === 'object') S.course.done[id] = { n: clamp(+d.n || 1, 1, 9999), bpm: clamp(+d.bpm || 0, 0, 300), at: +d.at || 0 };
+    });
     S.swing = !!S.swing && S.subdiv === 'eighth'; // swing is a way of playing 8ths
     if (!['chart', 'melodic', 'harmonic'].includes(S.domRule)) S.domRule = 'chart';
     const sp = S.scalePicks && typeof S.scalePicks === 'object' && !Array.isArray(S.scalePicks) ? S.scalePicks : {};
@@ -90,7 +97,7 @@
     try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* fine without it */ }
   }
 
-  const allSongs = () => E.SONGS.concat(S.custom);
+  const allSongs = () => E.SONGS.concat(E.DRILLS, S.custom);
   // Scales chosen by hand for one tune: { index of the chord in the form: scale id }.
   function cleanPicks(raw) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
@@ -365,6 +372,7 @@
     while (P.nextTime < now + ahead) {
       if (P.countIn > 0) { scheduleCount(P.countIn, P.nextTime); P.countIn--; }
       else {
+        if (S.course.cur && P.tick % M.an.ticksPerBar === 0) courseBar(P.nextTime);
         scheduleTick(P.tick, P.nextTime);
         P.tick++;
         // round again at the end of the looped bars, or at the end of the form if the playhead is past them
@@ -380,10 +388,12 @@
     let ev = null, beat = false;
     while (P.queue.length && P.queue[0].time <= now) { ev = P.queue.shift(); if (ev.beat) beat = true; }
     if (ev) showTick(ev.tick, ev.chorus, beat);
+    if (S.course.cur) courseClock(now);
     P.raf = requestAnimationFrame(frame);
   }
 
   function setPlayUI() {
+    if (S.course.cur) $('cs-status').textContent = courseStatus();
     const b = $('play');
     b.classList.toggle('on', P.playing);
     b.setAttribute('aria-pressed', String(P.playing));
@@ -424,6 +434,7 @@
   // Pause holds the bar, its chord and shape, and the line as it was being played.
   function pause() {
     if (!P.playing) return;
+    if (CR.t0 != null) { CR.spent += Math.max(0, A.ctx.currentTime - CR.t0); CR.t0 = null; }
     P.playing = false;
     clearInterval(P.timer); cancelAnimationFrame(P.raf);
     if (T.on) T.scorer.clear(); // notes queued past the pause are not counted
@@ -443,6 +454,7 @@
   // Stop goes back to the start and lets the line begin afresh.
   function stop() {
     const was = P.playing;
+    courseStopped();
     P.playing = false;
     clearInterval(P.timer); cancelAnimationFrame(P.raf);
     if (T.on) T.scorer.clear();
@@ -662,7 +674,7 @@
   function drawDots(ch) {
     FB.dots.textContent = '';
     if (!ch) return;
-    E.chordDots(ch, S.material, S.pos, S.span).forEach((d) => {
+    E.chordDots(ch, S.material, S.pos, S.span, S.startTone).forEach((d) => {
       const g = sv('g', { class: 'dot ' + (d.root ? 'root' : d.chordTone ? 'tone' : 'scale') }, FB.dots);
       sv('circle', { cx: FB.x(d.f), cy: FB.y(d.s), r: 13 }, g);
       const t = sv('text', { x: FB.x(d.f), y: FB.y(d.s) + 0.5 }, g);
@@ -731,12 +743,12 @@
   }
 
   function describeLine(line) {
-    const what = { arp: 'Arpeggios', triad: 'Triads', scale: 'Scales' }[S.material];
+    const what = { tone: ['Roots', '3rds', '5ths', '7ths'][S.startTone], arp: 'Arpeggios', triad: 'Triads', scale: 'Scales' }[S.material];
     const rhythm = { whole: 'whole notes', half: 'half notes', quarter: 'quarter notes', eighth: S.swing ? 'swing 8ths' : '8ths', triplet: '8th triplets', sixteenth: '16ths' }[S.subdiv];
     const turns = { '2': 'up on one chord, down on the next', '-2': 'down on one chord, up on the next' }[String(S.dir)];
     const how = S.mode === 'connect'
       ? 'connected through the changes, ' + (turns || 'starting ' + (S.dir > 0 ? 'from the lowest note' : 'from the highest note'))
-      : 'from the ' + ['root', '3rd', '5th', '7th'][S.startTone] + ', '
+      : (S.material === 'tone' ? '' : 'from the ' + ['root', '3rd', '5th', '7th'][S.startTone] + ', ')
         + { '1': 'ascending', '-1': 'descending', '2': 'up on one chord, down on the next', '-2': 'down on one chord, up on the next' }[String(S.dir)];
     const lead = S.material === 'scale' ? '' : { below: ' with a half step below each note', enclosure: ' with an enclosure around each note' }[S.approach] || '';
     let txt = what + lead + ' in ' + rhythm + ', ' + how;
@@ -765,9 +777,11 @@
     const ch = M.an.bars[bar].chords[ci];
     $('now-label').textContent = label;
     fillChord($('now-chord'), ch);
-    const ivs = S.material === 'triad' ? ch.triad : S.material === 'scale' ? ch.scale.ivs : ch.arp;
+    const one = ch.arp[S.startTone] != null ? ch.arp[S.startTone] : ch.arp[0];
+    const ivs = S.material === 'tone' ? [one] : S.material === 'triad' ? ch.triad : S.material === 'scale' ? ch.scale.ivs : ch.arp;
     $('now-scale').textContent = S.material === 'scale'
       ? prettyAcc(ch.rootName) + ' ' + prettySuffix(ch.scale.name)
+      : S.material === 'tone' ? 'The ' + (one === 0 ? 'root' : ['root', '3rd', '5th', '7th'][S.startTone]) + ' of the chord'
       : (S.material === 'triad' ? 'Triad' : 'Arpeggio') + ' · fits ' + prettyAcc(ch.rootName) + ' ' + prettySuffix(ch.scale.name);
     $('now-notes').textContent = ivs.map((iv) => noteName(ch.rootPc + iv)).join('  ');
     $('now-next').textContent = chordText(nextChord(bar, ci));
@@ -874,7 +888,7 @@
         const cur = key === 'subdiv' && S.swing && S.subdiv === 'eighth' ? 'swing' : String(S[key]);
         b.setAttribute('aria-checked', String(cur === b.dataset.val));
         let off = false;
-        if (key === 'startTone') off = S.mode === 'connect' || (S.material === 'triad' && b.dataset.val === '3');
+        if (key === 'startTone') off = S.material !== 'tone' && (S.mode === 'connect' || (S.material === 'triad' && b.dataset.val === '3'));
         if (key === 'repeat') off = S.mode !== 'connect'; // a line that restarts on each chord is the same every time anyway
         if (key === 'approach') off = S.material === 'scale'; // lead-in notes go around chord tones
         if (key === 'domRule') off = !usesScales();
@@ -883,6 +897,7 @@
     });
     $('l-dir').textContent = S.mode === 'connect' && Math.abs(S.dir) === 1 ? 'Start going' : 'Direction';
     $('l-repeat').textContent = S.mode === 'connect' ? 'Each time round' : 'Each time round · for connected lines only';
+    $('l-start').textContent = S.material === 'tone' ? 'Which note' : 'Start each chord on';
     $('l-approach').textContent = S.material === 'scale' ? 'Lead-in notes · for arpeggios and triads' : 'Lead-in notes';
     $('l-domrule').textContent = usesScales() ? 'Scales on dominant 7ths' : 'Scales on dominant 7ths · for scales and enclosures';
     $('chart').classList.toggle('with-scales', usesScales());
@@ -906,6 +921,7 @@
     $('pos-out').textContent = (S.pos === 0 ? 'Open' : 'Pos. ' + ROMAN[S.pos]) + ' · frets ' + S.pos + '–' + hi;
     $('pos-down').disabled = S.pos <= 0; $('pos-up').disabled = S.pos >= MAX_POS;
     soundSummary();
+    courseStrip();
     fillTemplates();
   }
 
@@ -921,6 +937,9 @@
     E.SONGS.slice().sort((a, b) => a.title.replace(/^The /, '').localeCompare(b.title.replace(/^The /, '')))
       .forEach((s) => { const o = el('option', null, s.title); o.value = s.id; g1.append(o); });
     sel.append(g1);
+    const g3 = el('optgroup'); g3.label = 'Chord drills';
+    E.DRILLS.forEach((d) => { const o = el('option', null, d.title); o.value = d.id; g3.append(o); });
+    sel.append(g3);
     if (S.custom.length) {
       const g2 = el('optgroup'); g2.label = 'My charts';
       S.custom.forEach((s) => { const o = el('option', null, s.title); o.value = s.id; g2.append(o); });
@@ -991,7 +1010,7 @@
     ex.transpose = num(r.transpose, 0, 11, 0);
     ex.tempo = num(r.tempo, 40, 260, 96);
     ex.swing = !!r.swing; ex.click24 = !!r.click24; ex.countIn = r.countIn !== false;
-    ex.material = oneOf(r.material, ['arp', 'triad', 'scale'], 'arp');
+    ex.material = oneOf(r.material, ['tone', 'arp', 'triad', 'scale'], 'arp');
     ex.mode = oneOf(r.mode, ['restart', 'connect'], 'restart');
     ex.startTone = num(r.startTone, 0, 3, 0);
     ex.dir = [1, -1, 2, -2].includes(+r.dir) ? +r.dir : 1;
@@ -1036,7 +1055,7 @@
     }
     stop();
     EX_FIELDS.forEach((k) => { S[k] = ex[k]; });
-    S.songId = songId;
+    S.songId = songId; S.course.cur = null;
     if (ex.scales) S.scalePicks[songId] = Object.assign({}, ex.scales); else delete S.scalePicks[songId];
     S.loop = ex.loop ? { from: ex.loop.from, to: ex.loop.to } : null;
     S.trainer = Object.assign({}, ex.trainer);
@@ -1372,6 +1391,204 @@
     if (S.micLatency != null) $('mic-latency').value = S.micLatency;
   }
 
+  /* ---------- course: a graded path, one minute a step, progress kept ---------- */
+
+  const PAT0 = { material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'quarter', swing: false, approach: 'none', domRule: 'chart' };
+  // [id, title, what to do, pattern settings that differ from PAT0]
+  const CHORD_STEPS = [
+    ['root', 'Play the root', 'Find every root in this position. Two notes to the bar.', { material: 'tone', startTone: 0, subdiv: 'half' }],
+    ['3rd', 'Play the 3rd', 'Only the 3rd. It is the note that says major or minor.', { material: 'tone', startTone: 1, subdiv: 'half' }],
+    ['5th', 'Play the 5th', 'Only the 5th.', { material: 'tone', startTone: 2, subdiv: 'half' }],
+    ['7th', 'Play the 7th', 'Only the 7th. With the 3rd it gives the chord its colour.', { material: 'tone', startTone: 3, subdiv: 'half' }],
+    ['triad', 'Play the triad', 'Root, 3rd, 5th, up from the root in quarter notes.', { material: 'triad' }],
+    ['arp', 'Play the arpeggio', 'Root, 3rd, 5th, 7th, up from the root.', {}],
+    ['scale', 'Play the scale', 'The scale that fits the chord, up from the root in 8ths.', { material: 'scale', subdiv: 'eighth' }],
+    ['arp-down', 'Arpeggio, descending', 'The same arpeggio from the highest root down.', { dir: -1 }],
+    ['arp-3', 'Arpeggio from the 3rd', 'Start on the 3rd and go up.', { startTone: 1 }],
+    ['arp-5', 'Arpeggio from the 5th', 'Start on the 5th and go up.', { startTone: 2 }],
+    ['arp-7', 'Arpeggio from the 7th', 'Start on the 7th and go up.', { startTone: 3 }],
+  ];
+  const CONNECT_STEPS = [
+    ['arp-connect', 'Connect the arpeggios', 'Keep going up; at each change take the nearest note of the new chord, and turn at the edge of the position.', { mode: 'connect', subdiv: 'eighth' }],
+    ['scale-connect', 'Connect the scales', 'One unbroken line of scale notes through the changes.', { material: 'scale', mode: 'connect', subdiv: 'eighth' }],
+  ];
+  const LEAD_STEPS = [
+    ['below', 'Half step below each note', 'Arpeggio in 8ths: a chord tone, then the half step below the next one.', { subdiv: 'eighth', approach: 'below' }],
+    ['enclosure', 'Enclosures', 'Triplets: a chord tone, the scale step above the next one, then the half step below it.', { subdiv: 'triplet', approach: 'enclosure' }],
+  ];
+  const COURSE = (() => {
+    const units = [];
+    const unit = (id, title, song, steps) => units.push({ id, title, steps: steps.map(([sid, t, tip, set, extra]) =>
+      Object.assign({ id: id + '/' + sid, title: t, tip, song, set: Object.assign({}, PAT0, set) }, extra)) });
+    const only = (ids) => CHORD_STEPS.filter((x) => ids.includes(x[0]));
+    unit('maj', 'One major chord', 'drill-maj', CHORD_STEPS);
+    unit('min', 'One minor chord', 'drill-min', CHORD_STEPS);
+    unit('dom', 'One dominant chord', 'drill-dom', CHORD_STEPS);
+    unit('251', 'Major 2-5-1', 'drill-251', CHORD_STEPS.concat(CONNECT_STEPS));
+    unit('hdim', 'One half-diminished chord', 'drill-hdim', CHORD_STEPS);
+    unit('m251', 'Minor 2-5-1', 'drill-m251', CHORD_STEPS.concat(CONNECT_STEPS));
+    const drills = [['drill-maj', 'Cmaj7'], ['drill-min', 'Dm7'], ['drill-dom', 'G7'], ['drill-hdim', 'Dm7♭5'], ['drill-251', 'major 2-5-1'], ['drill-m251', 'minor 2-5-1']];
+    unit('lead', 'Approach notes and enclosures', null, drills.flatMap(([song, name]) =>
+      LEAD_STEPS.map(([sid, t, tip, set]) => [sid + '-' + song.slice(6), t + ' · ' + name, tip, set, { song }])));
+    const sc = { material: 'scale', subdiv: 'eighth' }, scc = { material: 'scale', mode: 'connect', subdiv: 'eighth' };
+    unit('colours', 'Other scales on the 2-5-1s', null, [
+      ['alt', 'Altered on the V · major 2-5-1', 'G7 takes the altered scale, which is A♭ melodic minor.', Object.assign({ domRule: 'melodic' }, sc), { song: 'drill-251' }],
+      ['lyd', 'Lydian on the I · major 2-5-1', 'Cmaj7 takes Lydian: the major scale with a raised 4th.', sc, { song: 'drill-251', scales: { 2: 'lydian' } }],
+      ['alt-connect', 'Altered V and Lydian I, connected', 'Both colours in one line through the cadence.', Object.assign({ domRule: 'melodic' }, scc), { song: 'drill-251', scales: { 2: 'lydian' } }],
+      ['m-harm', 'Harmonic minor on the V · minor 2-5-1', 'G7 takes C harmonic minor (Phrygian dominant).', sc, { song: 'drill-m251', scales: { 1: 'phrygDom' } }],
+      ['m-alt', 'Altered on the V · minor 2-5-1', 'G7 takes the altered scale, A♭ melodic minor.', sc, { song: 'drill-m251', scales: { 1: 'altered' } }],
+      ['m-loc2', 'Locrian ♮2 on the ii · minor 2-5-1', 'Dm7♭5 takes F melodic minor: Locrian with a natural 2nd.', sc, { song: 'drill-m251', scales: { 0: 'locrian2' } }],
+      ['m-mel', 'Melodic minor on the i · minor 2-5-1', 'The Cm chord takes C melodic minor.', sc, { song: 'drill-m251', scales: { 2: 'melMinor' } }],
+      ['m-all', 'All three, connected · minor 2-5-1', 'Locrian ♮2, altered and melodic minor in one line.', scc, { song: 'drill-m251', scales: { 0: 'locrian2', 1: 'altered', 2: 'melMinor' } }],
+    ]);
+    const tune = only(['root', '3rd', 'triad', 'arp', 'arp-down', 'arp-3']).concat([CONNECT_STEPS[0]], only(['scale']), [CONNECT_STEPS[1]], LEAD_STEPS);
+    [['autumn-leaves', 'Autumn Leaves'], ['so-what', 'So What'], ['blue-bossa', 'Blue Bossa'], ['all-the-things', 'All the Things You Are'],
+      ['girl-from-ipanema', 'The Girl from Ipanema'], ['jazz-blues-f', 'Jazz blues in F'], ['blues-for-alice', 'Blues for Alice']]
+      .forEach(([song, title]) => unit('tune-' + song, title, song, tune));
+    return units;
+  })();
+  const STEPS = COURSE.flatMap((u, ui) => u.steps.map((st) => Object.assign(st, { unit: u, un: ui + 1 })));
+  const RAMP_SECS = window.__ctRampSecs > 0 ? window.__ctRampSecs : 60, RAMP_INC = 6; // the hook is for tests
+  const CR = { phase: 'ramp', spent: 0, t0: null, bars: 0, shown: -1 }; // this run of the current step
+  const curStep = () => (S.course.cur ? STEPS.find((x) => x.id === S.course.cur) || null : null);
+  const stepBpm = (st) => ({ half: 72, quarter: 60 }[st.set.subdiv] || 50);
+  const nextStep = (st) => STEPS[STEPS.indexOf(st) + 1] || null;
+  const firstOpen = () => STEPS.find((x) => !S.course.done[x.id]) || STEPS[0];
+
+  // Set the page up for one step: its tune, its pattern, a slow tempo. The position and key stay yours.
+  function startStep(id, scroll) {
+    const st = STEPS.find((x) => x.id === id);
+    if (!st) return;
+    stop();
+    if (S.songId !== st.song) S.transpose = 0;
+    S.songId = st.song; S.loop = null; S.trainer.on = false; S.style = 'auto'; S.exCurrent = null;
+    Object.keys(PAT0).forEach((k) => { S[k] = st.set[k]; });
+    if (st.scales) S.scalePicks[st.song] = Object.assign({}, st.scales);
+    else if (st.song.indexOf('drill-') === 0) delete S.scalePicks[st.song];
+    S.tempo = stepBpm(st);
+    S.course.cur = st.id;
+    CR.phase = 'ramp'; CR.spent = 0; CR.t0 = null; CR.bars = 0;
+    $('song').value = S.songId;
+    refresh(true);
+    showTempo();
+    renderExercises();
+    renderCourse();
+    if (scroll) $('stage-fold').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // A bar is about to start at audio time `time`. The minute is counted in playing time, bar by bar.
+  function courseBar(time) {
+    if (CR.t0 == null) { CR.t0 = time; return; }
+    CR.bars++;
+    if (CR.phase === 'ramp') {
+      if (CR.spent + (time - CR.t0) >= RAMP_SECS) { CR.phase = 'free'; courseDone(); }
+      else if (CR.bars % 4 === 0) { S.tempo = Math.min(260, S.tempo + RAMP_INC); showTempo(); }
+    } else if (CR.bars % 4 === 0) {
+      const d = S.course.done[S.course.cur];
+      if (d && S.tempo > d.bpm) { d.bpm = S.tempo; saveState(); renderCourse(); } // a faster tempo held for four bars counts
+    }
+  }
+  function courseDone() {
+    const d = S.course.done[S.course.cur] || { n: 0, bpm: 0, at: 0 };
+    d.n++; d.bpm = Math.max(d.bpm, S.tempo); d.at = Date.now();
+    S.course.done[S.course.cur] = d;
+    saveState();
+    renderCourse();
+  }
+  function courseStopped() {
+    CR.t0 = null; CR.spent = 0; CR.bars = 0;
+    const st = curStep();
+    if (st && CR.phase === 'ramp' && S.tempo !== stepBpm(st)) { S.tempo = stepBpm(st); showTempo(); }
+  }
+  const mmss = (secs) => Math.floor(secs / 60) + ':' + String(Math.floor(secs % 60)).padStart(2, '0');
+  function courseStatus() {
+    const st = curStep();
+    if (!st) return '';
+    if (CR.phase === 'free') return 'Minute done at ' + ((S.course.done[st.id] || {}).bpm || S.tempo) + ' bpm. Stay here, change the speed, or go on.';
+    const spent = CR.spent + (P.playing && CR.t0 != null ? Math.max(0, A.ctx.currentTime - CR.t0) : 0);
+    const left = mmss(Math.max(0, RAMP_SECS - spent) + 0.99);
+    if (P.playing) return left + ' left · ' + RAMP_INC + ' bpm faster every 4 bars';
+    if (spent > 0) return 'Paused with ' + left + ' to go.';
+    return 'Press Play: one minute from ' + stepBpm(st) + ' bpm, a little faster every 4 bars.';
+  }
+  function courseClock(now) {
+    const q = Math.floor(now * 4);
+    if (q === CR.shown) return;
+    CR.shown = q;
+    $('cs-status').textContent = courseStatus();
+  }
+
+  // The strip above the transport and the section header: cheap, runs with every control change.
+  function courseStrip() {
+    const st = curStep();
+    const doneN = STEPS.filter((x) => S.course.done[x.id]).length;
+    $('course-strip').hidden = !st;
+    $('course-cur').textContent = st ? st.un + ' · ' + st.unit.title + ' · ' + st.title : (doneN ? 'Not in a step' : 'From one note on one chord to whole tunes');
+    $('course-meta').textContent = doneN + ' of ' + STEPS.length + ' steps done';
+    $('course-go').textContent = st ? 'Go to the fretboard' : doneN ? 'Continue: ' + firstOpen().title : 'Start the course';
+    document.querySelectorAll('#course-list .cs-row.cur').forEach((r) => r.classList.remove('cur'));
+    if (!st) return;
+    const row = document.querySelector('#course-list .cs-row[data-step="' + st.id + '"]');
+    if (row) row.classList.add('cur');
+    $('cs-unit').textContent = 'Course · ' + st.un + '.' + (st.unit.steps.indexOf(st) + 1) + ' ' + st.unit.title;
+    $('cs-title').textContent = st.title;
+    $('cs-tip').textContent = st.tip;
+    $('cs-status').textContent = courseStatus();
+    const free = CR.phase === 'free';
+    $('cs-slower').hidden = $('cs-faster').hidden = $('cs-again').hidden = !free;
+    $('cs-next').classList.toggle('ghost', !free);
+    $('cs-next').textContent = nextStep(st) ? (free ? 'Next step' : 'Skip') : 'Course finished';
+    $('cs-next').disabled = !nextStep(st);
+  }
+
+  // The syllabus. Rebuilt only when a step is entered or finished.
+  function renderCourse() {
+    const host = $('course-list');
+    const openNow = new Set(Array.from(host.querySelectorAll('details[open]')).map((d) => d.dataset.unit));
+    const st = curStep();
+    host.textContent = '';
+    COURSE.forEach((u, ui) => {
+      const box = el('details', 'unit');
+      box.dataset.unit = u.id;
+      const n = u.steps.filter((x) => S.course.done[x.id]).length;
+      box.open = openNow.has(u.id) || (st && st.unit === u) || (!st && !openNow.size && firstOpen().unit === u);
+      const sum = el('summary');
+      sum.append(el('span', 'u-n', String(ui + 1)), el('span', 'u-t', u.title), el('span', 'u-m' + (n === u.steps.length ? ' all' : ''), n + ' / ' + u.steps.length));
+      const list = el('div', 'u-steps');
+      u.steps.forEach((x) => {
+        const d = S.course.done[x.id];
+        const row = el('button', 'cs-row' + (d ? ' done' : ''));
+        row.type = 'button'; row.dataset.step = x.id;
+        row.append(el('span', 'ck'), el('span', 'cs-t', x.title), el('span', 'cs-b', d ? d.bpm + ' bpm' : ''));
+        row.setAttribute('aria-label', x.title + (d ? ', done, best ' + d.bpm + ' bpm' : ', not done yet'));
+        list.append(row);
+      });
+      box.append(sum, list);
+      host.append(box);
+    });
+    courseStrip();
+  }
+
+  function wireCourse() {
+    $('course-list').addEventListener('click', (e) => { const r = e.target.closest('.cs-row'); if (r) startStep(r.dataset.step, true); });
+    $('course-go').addEventListener('click', () => {
+      if (curStep()) $('stage-fold').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      else startStep(firstOpen().id, true);
+    });
+    $('cs-next').addEventListener('click', () => { const n = curStep() && nextStep(curStep()); if (n) startStep(n.id, false); });
+    $('cs-again').addEventListener('click', () => { if (curStep()) startStep(S.course.cur, false); });
+    $('cs-leave').addEventListener('click', () => { S.course.cur = null; stop(); saveState(); renderCourse(); });
+    const nudge = (by) => { S.tempo = clamp(S.tempo + by, 40, 260); showTempo(); saveState(); };
+    $('cs-slower').addEventListener('click', () => nudge(-RAMP_INC));
+    $('cs-faster').addEventListener('click', () => nudge(RAMP_INC));
+    let armed = 0;
+    $('course-reset').addEventListener('click', (e) => {
+      if (Date.now() - armed > 4000) { armed = Date.now(); e.target.textContent = 'Tap again to erase progress'; setTimeout(() => { e.target.textContent = 'Reset progress'; }, 4000); return; }
+      armed = 0; S.course.done = {}; e.target.textContent = 'Reset progress'; saveState(); renderCourse();
+    });
+    renderCourse();
+  }
+
   /* ---------- pattern templates: the pattern settings, for any tune ---------- */
 
   const TPL_FIELDS = ['material', 'mode', 'startTone', 'dir', 'subdiv', 'swing', 'approach', 'domRule'];
@@ -1398,7 +1615,7 @@
       id: typeof r.id === 'string' && /^[A-Za-z0-9_]{3,40}$/.test(r.id) ? r.id : 'tp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
       name: String(r.name || 'Untitled pattern').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Untitled pattern',
       updatedAt: Number.isFinite(+r.updatedAt) ? +r.updatedAt : Date.now(),
-      material: oneOf(r.material, ['arp', 'triad', 'scale'], 'arp'),
+      material: oneOf(r.material, ['tone', 'arp', 'triad', 'scale'], 'arp'),
       mode: oneOf(r.mode, ['restart', 'connect'], 'restart'),
       startTone: num(r.startTone, 0, 3, 0),
       dir: [1, -1, 2, -2].includes(+r.dir) ? +r.dir : 1,
@@ -1411,7 +1628,7 @@
 
   // A setting that has no effect on the line as it stands does not count: the starting note when the line
   // connects, lead-in notes when it plays scales, the dominant rule when no scale is in play.
-  const tplMatches = (t) => TPL_FIELDS.every((k) => (k === 'startTone' && S.mode === 'connect')
+  const tplMatches = (t) => TPL_FIELDS.every((k) => (k === 'startTone' && S.mode === 'connect' && S.material !== 'tone')
     || (k === 'approach' && S.material === 'scale') || (k === 'domRule' && !usesScales()) || t[k] === S[k]);
   const currentTemplate = () => S.templates.find(tplMatches) || STARTERS.find(tplMatches) || null;
 
@@ -1503,7 +1720,7 @@
     if (E.SONGS.some((b) => b.title === title)) title += ' (mine)';
     if (song.chart !== chart) delete S.scalePicks[song.id]; // the picks belonged to the old chords
     Object.assign(song, { title, key, beatsPerBar: Number($('ed-time').value) || 4, chart });
-    S.songId = song.id; S.transpose = 0; S.loop = null;
+    S.songId = song.id; S.transpose = 0; S.loop = null; S.course.cur = null;
     fillSongSelect();
     refresh(true);
     fillEditor();
@@ -1520,7 +1737,7 @@
     $('next-bar').addEventListener('click', () => stepBar(1));
 
     $('song').addEventListener('change', (e) => {
-      S.songId = e.target.value; S.transpose = 0; S.loop = null;
+      S.songId = e.target.value; S.transpose = 0; S.loop = null; S.course.cur = null;
       refresh(true);
       if (!$('editor').hidden) fillEditor();
     });
@@ -1545,7 +1762,7 @@
       if (!editingId) return;
       S.custom = S.custom.filter((c) => c.id !== editingId);
       delete S.scalePicks[editingId];
-      S.songId = DEFAULTS.songId; S.transpose = 0; S.loop = null;
+      S.songId = DEFAULTS.songId; S.transpose = 0; S.loop = null; S.course.cur = null;
       fillSongSelect(); refresh(true); fillEditor();
       edMsg('Chart deleted.');
     });
@@ -1638,6 +1855,7 @@
     const wrap = document.querySelector('.wrap'), anchor = document.querySelector('.layout-row');
     const byId = new Map(topSections().map((d) => [d.id, d]));
     const seen = new Set();
+    if (ids.length && !ids.includes('course-fold')) ids = ['course-fold'].concat(ids); // a layout saved before the course existed
     ids.concat(LAYOUT.order).forEach((id) => { if (byId.has(id) && !seen.has(id)) { seen.add(id); wrap.insertBefore(byId.get(id), anchor); } });
   }
   function saveOrder() { S.order = topSections().map((d) => d.id); saveState(); }
@@ -1758,6 +1976,7 @@
     wireExercises();
     wireTemplates();
     wireTest();
+    wireCourse();
     refresh(true);
     if (S.exCurrent) { const cur = S.exercises.find((x) => x.id === S.exCurrent); if (cur) $('ex-name').value = cur.name; }
     renderExercises();

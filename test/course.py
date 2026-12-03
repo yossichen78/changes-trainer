@@ -1,0 +1,52 @@
+"""The course: entering a step, the minute that speeds up, progress, and leaving. The minute is 20 s here."""
+import _env
+from playwright.sync_api import sync_playwright
+errors=[]
+with sync_playwright() as p:
+    b = p.chromium.launch(executable_path=_env.CHROME, args=['--no-sandbox','--autoplay-policy=no-user-gesture-required'])
+    ctx = b.new_context(viewport={'width':1180,'height':1300})
+    ctx.add_init_script("window.__ctRampSecs = 20")
+    pg = ctx.new_page()
+    pg.on('console', lambda m: errors.append(m.text) if m.type=='error' else None)
+    pg.on('pageerror', lambda e: errors.append('PAGEERROR '+str(e)))
+    pg.goto(_env.URL); pg.wait_for_timeout(400)
+    print('on arrival    : course open', pg.evaluate("document.getElementById('course-fold').open"), '|', pg.inner_text('#course-fold summary').replace('\n', ' · '))
+    pg.click('#course-fold summary'); pg.wait_for_timeout(200)
+    st = lambda: pg.inner_text('#cs-status')
+    state = lambda: pg.evaluate("JSON.parse(localStorage.getItem('changes-trainer-v1')).course")
+    print('first visit   :', pg.inner_text('#course-cur'), '|', pg.inner_text('#course-meta'), '| button:', pg.inner_text('#course-go'),
+          '| units', pg.locator('.unit').count(), 'steps', pg.locator('.cs-row').count(), '| open units', pg.locator('.unit[open]').count(), '| strip hidden', pg.is_hidden('#course-strip'))
+    pg.click('#course-go'); pg.wait_for_timeout(300); pg.evaluate("document.getElementById('sound-fold').open = true"); pg.uncheck('#countin')
+    print('step 1        :', pg.inner_text('#cs-unit'), '|', pg.inner_text('#cs-title'), '|', pg.inner_text('#tune-name'), '|', pg.inner_text('#line-meta'), '| tempo', pg.input_value('#tempo-num'))
+    print('               ', st(), '| buttons:', [x for x in pg.locator('.cs-btns button:visible').all_inner_texts()])
+    pg.click('#play'); pg.wait_for_timeout(5000)
+    print('playing 5 s   :', st(), '| tempo', pg.input_value('#tempo-num'))
+    pg.click('#play'); pg.wait_for_timeout(300); print('paused        :', st())
+    pg.click('#play'); pg.wait_for_timeout(11500); print('after ~16 s   :', st(), '| tempo', pg.input_value('#tempo-num'))
+    pg.wait_for_timeout(9000)
+    print('minute over   :', st(), '| tempo', pg.input_value('#tempo-num'), '| still playing', pg.inner_text('#play-label'), '| buttons:', pg.locator('.cs-btns button:visible').all_inner_texts())
+    print('               ', pg.inner_text('#course-meta'), '| row:', pg.locator('.cs-row.done').first.inner_text().replace('\n', ' '), '| saved', state())
+    pg.click('#cs-faster'); print('faster        : tempo', pg.input_value('#tempo-num')); pg.wait_for_timeout(13500)
+    print('held 4 bars   :', st(), '| saved bpm', state()['done']['maj/root']['bpm'])
+    pg.click('#cs-next'); pg.wait_for_timeout(300)
+    print('next step     :', pg.inner_text('#cs-title'), '|', pg.inner_text('#line-meta'), '| tempo', pg.input_value('#tempo-num'), '|', st(), '| playing', pg.inner_text('#play-label'))
+    pg.reload(); pg.wait_for_timeout(400)
+    print('now panel     :', pg.inner_text('#now-scale'), '|', pg.inner_text('#now-notes'))
+    print('after reload  :', pg.inner_text('#course-cur'), '|', pg.inner_text('#course-meta'), '| strip', pg.is_visible('#course-strip'), '| cur rows', pg.locator('.cs-row.cur').count(), '| button:', pg.inner_text('#course-go'))
+    # a step with its own scales, far down the list
+    pg.evaluate("document.querySelectorAll('details').forEach(d => d.open = true)")
+    pg.click('.cs-row[data-step="colours/m-all"]'); pg.wait_for_timeout(300)
+    print('colours step  :', pg.inner_text('#cs-title'), '|', pg.inner_text('#line-meta'), '| scales:', pg.locator('.bar .sc-t').all_inner_texts()[:3], '| picked', pg.locator('.sc.picked').count())
+    pg.click('.cs-row[data-step="tune-blue-bossa/enclosure"]'); pg.wait_for_timeout(300)
+    print('tune step     :', pg.inner_text('#cs-unit'), '|', pg.inner_text('#tune-name'), '|', pg.inner_text('#line-meta'), '|', pg.inner_text('#sound-sum').split(' · ')[0])
+    # stopping mid-minute starts the minute over; changing the tune by hand leaves the course
+    pg.click('#play'); pg.wait_for_timeout(2500); pg.click('#stop'); print('stopped       :', st(), '| tempo', pg.input_value('#tempo-num'))
+    pg.select_option('#song', 'misty'); pg.wait_for_timeout(200)
+    print('tune by hand  : strip hidden', pg.is_hidden('#course-strip'), '|', pg.inner_text('#course-cur'), '| button:', pg.inner_text('#course-go'))
+    pg.click('#course-reset'); print('reset, 1 tap  :', pg.inner_text('#course-reset'), '|', pg.inner_text('#course-meta'))
+    pg.click('#course-reset'); print('reset, 2 taps :', pg.inner_text('#course-reset'), '|', pg.inner_text('#course-meta'))
+    # one note at a time, by hand
+    pg.click('button[data-val="tone"]'); pg.click('.seg[data-key="startTone"] button[data-val="1"]'); pg.wait_for_timeout(150)
+    print('one note      :', pg.inner_text('#line-meta'), '| label:', pg.inner_text('#l-start'), '| dots', pg.locator('#fb .dot, #fb circle.d').count())
+    b.close()
+print('ERRORS:', errors)
