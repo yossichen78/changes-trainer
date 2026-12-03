@@ -31,6 +31,7 @@
   const DEFAULTS = {
     songId: 'autumn-leaves', transpose: 0, tempo: 96, countIn: true, click24: false, swing: false,
     material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth', pos: 5, span: 5,
+    approach: 'none', domRule: 'chart', scalePicks: {},
     labels: 'deg', loop: null, tabFull: false,
     vol: { click: 0.7, chords: 0.55, bass: 0.6, line: 0.7 }, custom: [],
     trainer: { on: false, from: 80, to: 140, step: 5 },
@@ -76,6 +77,11 @@
     if (!['whole', 'half', 'quarter', 'eighth', 'triplet', 'sixteenth'].includes(S.subdiv)) S.subdiv = 'eighth';
     if (!['deg', 'note'].includes(S.labels)) S.labels = 'deg';
     if (!['continue', 'same'].includes(S.repeat)) S.repeat = 'continue';
+    if (!['none', 'below', 'enclosure'].includes(S.approach)) S.approach = 'none';
+    if (!['chart', 'melodic', 'harmonic'].includes(S.domRule)) S.domRule = 'chart';
+    const sp = S.scalePicks && typeof S.scalePicks === 'object' && !Array.isArray(S.scalePicks) ? S.scalePicks : {};
+    S.scalePicks = {};
+    Object.keys(sp).slice(0, 200).forEach((id) => { const p = cleanPicks(sp[id]); if (p) S.scalePicks[id] = p; });
     if (!allSongs().some((s) => s.id === S.songId)) S.songId = DEFAULTS.songId;
   }
   function saveState() {
@@ -83,6 +89,17 @@
   }
 
   const allSongs = () => E.SONGS.concat(S.custom);
+  // Scales chosen by hand for one tune: { index of the chord in the form: scale id }.
+  function cleanPicks(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const out = {};
+    Object.keys(raw).slice(0, 400).forEach((k) => {
+      if (/^\d{1,3}$/.test(k) && typeof raw[k] === 'string' && Object.prototype.hasOwnProperty.call(E.SCALES, raw[k])) out[k] = raw[k];
+    });
+    return Object.keys(out).length ? out : null;
+  }
+  // Scales only matter to the line when it plays them, or when an enclosure takes its upper note from them.
+  const usesScales = () => S.material === 'scale' || S.approach === 'enclosure';
   const currentSong = () => allSongs().find((s) => s.id === S.songId) || E.SONGS[0];
 
   /* ---------- model: analysed song + backing ---------- */
@@ -101,7 +118,7 @@
   }
   function buildModel() {
     M.song = currentSong();
-    M.an = E.analyze(M.song, S.transpose);
+    M.an = E.analyze(M.song, S.transpose, { domRule: S.domRule, picks: S.scalePicks[M.song.id] });
     const nb = M.an.bars.length;
     M.total = nb * M.an.ticksPerBar;
     M.backing = nb ? E.buildBacking(M.an, { from: 0, to: nb - 1 }) : new Map();
@@ -113,6 +130,7 @@
 
   const lineOpts = () => ({
     material: S.material, mode: S.mode, startTone: S.startTone, dir: S.dir, subdiv: S.subdiv, pos: S.pos, span: S.span,
+    approach: S.approach,
   });
 
   function indexLine(L) {
@@ -139,7 +157,7 @@
     else {
       let last = null;
       for (const n of prev.notes) { if (n.bar > M.range.to) break; last = n; }
-      const gen = E.generateLine(M.an, { from: M.range.from, to: nb - 1 }, lineOpts(), last ? { pitch: last.pitch, dir: last.d, slot: last.sd } : null);
+      const gen = E.generateLine(M.an, { from: M.range.from, to: nb - 1 }, lineOpts(), last ? { pitch: last.cp != null ? last.cp : last.pitch, dir: last.d, slot: last.sd } : null);
       const shift = loopStart();
       gen.notes.forEach((n) => { n.tick += shift; });
       L = indexLine({ notes: prev.notes.filter((n) => n.bar < M.range.from).concat(gen.notes) });
@@ -480,25 +498,83 @@
     $('tune-meta').textContent = nb
       ? prettyAcc(keyName.replace(/m$/, '')) + (/m$/.test(keyName) ? ' minor' : ' major') + ' · ' + nb + ' bars · ' + M.an.beatsPerBar + '/4'
       : 'no bars yet';
+    const unpicked = S.scalePicks[M.song.id] ? E.analyze(M.song, S.transpose, { domRule: S.domRule }) : M.an; // what each chord is without a pick
     M.an.bars.forEach((bar, b) => {
-      const cell = el('button', 'bar' + (bar.chords.length > 1 ? ' multi' : ''));
-      cell.type = 'button';
-      cell.setAttribute('aria-label', 'Bar ' + (b + 1) + ': ' + bar.chords.map(chordText).join(', '));
-      cell.append(el('span', 'num', String(b + 1)));
+      const cell = el('div', 'bar' + (bar.chords.length > 1 ? ' multi' : ''));
+      const hit = el('button', 'bar-hit');
+      hit.type = 'button';
+      hit.setAttribute('aria-label', 'Bar ' + (b + 1) + ': ' + bar.chords.map(chordText).join(', '));
+      hit.append(el('span', 'num', String(b + 1)));
       const chs = el('span', 'chs');
+      const scs = el('div', 'scs');
       bar.chords.forEach((ch) => {
         const c = el('span', 'ch');
         c.style.flex = ch.durTicks + ' 1 0';
         c.append(fillChord(el('span', 'chord'), ch));
         chs.append(c);
+        const w = el('span', 'scw');
+        w.style.flex = ch.durTicks + ' 1 0';
+        w.append(scaleChip(ch, b, unpicked.bars[b].chords[ch.index].scale.id));
+        scs.append(w);
       });
-      cell.append(chs);
-      cell.addEventListener('click', () => onBarClick(b));
+      hit.append(chs);
+      cell.append(hit, scs);
+      cell.addEventListener('click', (e) => { if (!e.target.closest('.scs')) onBarClick(b); });
       host.append(cell);
       V.cells.push(cell);
     });
     if (!nb) host.append(el('p', 'empty', 'This chart has no bars yet. Open Edit chart to add some.'));
     paintLoop();
+  }
+
+  const SCALE_SHORT = {
+    ionian: 'Major', dorian: 'Dorian', phrygian: 'Phryg.', lydian: 'Lydian', mixolydian: 'Mixo.', aeolian: 'Nat. min', locrian: 'Locrian',
+    melMinor: 'Mel. min', harmMinor: 'Harm. min', lydDom: 'Lyd. ♭7', altered: 'Altered', phrygDom: 'Phr. dom', mixb6: 'Mixo. ♭6',
+    wholeTone: 'Whole t.', dimWH: 'Dim.', dimHW: 'Dim. ½-1', lydAug: 'Lyd. ♯5', locrian2: 'Loc. ♮2',
+  };
+  // three letters, for two chords sharing a bar on a phone
+  const SCALE_TINY = {
+    ionian: 'Maj', dorian: 'Dor', phrygian: 'Phr', lydian: 'Lyd', mixolydian: 'Mix', aeolian: 'Min', locrian: 'Loc',
+    melMinor: 'Mel', harmMinor: 'Har', lydDom: 'L♭7', altered: 'Alt', phrygDom: 'PhD', mixb6: 'M♭6',
+    wholeTone: 'WT', dimWH: 'Dim', dimHW: 'D½', lydAug: 'L♯5', locrian2: 'L♮2',
+  };
+  // "G altered · A♭ melodic minor": the scale on this chord, and the plain scale it is a mode of.
+  function scaleLong(ch, id) {
+    const sc = E.SCALES[id];
+    let txt = prettyAcc(ch.rootName) + ' ' + prettySuffix(sc.name).replace('natural 2', '♮2');
+    if (sc.parent) txt += ' · ' + noteName(ch.rootPc + sc.parent[0]) + ' ' + E.SCALES[sc.parent[1]].name;
+    return txt;
+  }
+
+  // The scale under one chord of the chart. Where there is a choice it opens the system's own picker.
+  function scaleChip(ch, b, ruled) {
+    const opts = ch.scale.options;
+    const lab = el('label', 'sc' + (ch.scale.picked ? ' picked' : '') + (opts.length > 1 ? '' : ' fixed'));
+    lab.append(el('span', 'sc-t', SCALE_SHORT[ch.scale.id] || ch.scale.name), el('span', 'sc-x', SCALE_TINY[ch.scale.id] || '?'));
+    lab.title = scaleLong(ch, ch.scale.id);
+    if (opts.length < 2) return lab;
+    const sel = el('select');
+    sel.setAttribute('aria-label', 'Scale for ' + chordText(ch) + ', bar ' + (b + 1));
+    const o0 = el('option', null, 'Automatic · ' + scaleLong(ch, ruled)); o0.value = '';
+    sel.append(o0);
+    opts.forEach((id) => { const o = el('option', null, scaleLong(ch, id)); o.value = id; sel.append(o); });
+    sel.value = ch.scale.picked ? ch.scale.id : '';
+    sel.addEventListener('change', () => setScalePick(ch.occ, sel.value));
+    lab.append(sel);
+    return lab;
+  }
+
+  // One chord's scale changed by hand ('' goes back to automatic). The playhead, loop and tempo stay put.
+  function setScalePick(occ, id) {
+    const picks = Object.assign({}, S.scalePicks[M.song.id]);
+    if (id) picks[occ] = id; else delete picks[occ];
+    if (Object.keys(picks).length) S.scalePicks[M.song.id] = picks; else delete S.scalePicks[M.song.id];
+    rescale();
+  }
+  function rescale() {
+    buildModel();
+    renderChart();
+    refresh(false);
   }
 
   function paintLoop() {
@@ -629,7 +705,7 @@
         (byBar.get(b) || []).forEach((i) => {
           const n = line.notes[i];
           const x = nx(n.tick - b * tpbar), y = TOP + (5 - n.s) * G;
-          const g = sv('g', { class: 'n' + (n.iv === 0 ? ' rt' : ''), 'data-b': b }, svg);
+          const g = sv('g', { class: 'n' + (n.ap ? ' ap' : n.iv === 0 ? ' rt' : ''), 'data-b': b }, svg);
           const w = n.f > 9 ? 17 : 12;
           sv('rect', { x: x - w / 2, y: y - 7, width: w, height: 14, rx: 4 }, g);
           sv('text', { x, y: y + 0.5 }, g).textContent = String(n.f);
@@ -650,7 +726,8 @@
       ? 'connected through the changes, ' + (turns || 'starting ' + (S.dir > 0 ? 'from the lowest note' : 'from the highest note'))
       : 'from the ' + ['root', '3rd', '5th', '7th'][S.startTone] + ', '
         + { '1': 'ascending', '-1': 'descending', '2': 'up on one chord, down on the next', '-2': 'down on one chord, up on the next' }[String(S.dir)];
-    let txt = what + ' in ' + rhythm + ', ' + how;
+    const lead = S.material === 'scale' ? '' : { below: ' with a half step below each note', enclosure: ' with an enclosure around each note' }[S.approach] || '';
+    let txt = what + lead + ' in ' + rhythm + ', ' + how;
     if (S.mode === 'connect' && S.repeat !== 'same' && !P.fresh && V.chorus > 0) txt += ' · time ' + (V.chorus + 1) + ' round';
     if (!line.notes.length) txt = 'No notes of these chords fall inside this position. Try a wider reach.';
     $('line-meta').textContent = txt;
@@ -786,11 +863,22 @@
         let off = false;
         if (key === 'startTone') off = S.mode === 'connect' || (S.material === 'triad' && b.dataset.val === '3');
         if (key === 'repeat') off = S.mode !== 'connect'; // a line that restarts on each chord is the same every time anyway
+        if (key === 'approach') off = S.material === 'scale'; // lead-in notes go around chord tones
+        if (key === 'domRule') off = !usesScales();
         b.disabled = off;
       });
     });
     $('l-dir').textContent = S.mode === 'connect' && Math.abs(S.dir) === 1 ? 'Start going' : 'Direction';
     $('l-repeat').textContent = S.mode === 'connect' ? 'Each time round' : 'Each time round · for connected lines only';
+    $('l-approach').textContent = S.material === 'scale' ? 'Lead-in notes · for arpeggios and triads' : 'Lead-in notes';
+    $('l-domrule').textContent = usesScales() ? 'Scales on dominant 7ths' : 'Scales on dominant 7ths · for scales and enclosures';
+    $('chart').classList.toggle('with-scales', usesScales());
+    $('scale-hint').hidden = !usesScales();
+    $('scale-hint').textContent = {
+      chart: 'Each chord shows its scale under it. Tap one to choose another for that chord.',
+      melodic: 'Dominant 7ths take the altered scale when they resolve down a fifth (melodic minor a half step above the root) and Lydian dominant when they do not (melodic minor from the 5th). Tap a scale to change one chord.',
+      harmonic: 'Dominant 7ths that resolve down a fifth take the harmonic minor of the chord they resolve to (Phrygian dominant). Tap a scale to change one chord.',
+    }[S.domRule];
     $('tempo').value = S.tempo; $('tempo-num').value = S.tempo;
     $('countin').checked = !!S.countIn; $('click24').checked = !!S.click24; $('swing').checked = !!S.swing;
     $('tab-full').checked = !!S.tabFull;
@@ -862,7 +950,7 @@
 
   /* ---------- exercises: save, load, share ---------- */
 
-  const EX_FIELDS = ['transpose', 'tempo', 'swing', 'click24', 'countIn', 'material', 'mode', 'startTone', 'dir', 'subdiv', 'pos', 'span', 'repeat'];
+  const EX_FIELDS = ['transpose', 'tempo', 'swing', 'click24', 'countIn', 'material', 'mode', 'startTone', 'dir', 'subdiv', 'pos', 'span', 'repeat', 'approach', 'domRule'];
   const newExId = () => 'ex_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const num = (v, lo, hi, d) => (Number.isFinite(+v) ? clamp(Math.round(+v), lo, hi) : d);
   const oneOf = (v, list, d) => (list.includes(v) ? v : d);
@@ -895,6 +983,9 @@
     ex.pos = num(r.pos, 0, MAX_POS, 5);
     ex.repeat = oneOf(r.repeat, ['continue', 'same'], 'continue');
     ex.span = oneOf(+r.span, [4, 5, 6], 5);
+    ex.approach = oneOf(r.approach, ['none', 'below', 'enclosure'], 'none');
+    ex.domRule = oneOf(r.domRule, ['chart', 'melodic', 'harmonic'], 'chart');
+    ex.scales = cleanPicks(r.scales);
     const lp = r.loop;
     ex.loop = lp && Number.isFinite(+lp.from) && Number.isFinite(+lp.to) && +lp.from >= 0 && +lp.to >= +lp.from
       ? { from: Math.round(+lp.from), to: Math.round(+lp.to) } : null;
@@ -905,7 +996,7 @@
 
   function captureExercise(name, id) {
     const song = currentSong();
-    const raw = { id, name, updatedAt: Date.now(), loop: S.loop, trainer: S.trainer };
+    const raw = { id, name, updatedAt: Date.now(), loop: S.loop, trainer: S.trainer, scales: S.scalePicks[song.id] };
     EX_FIELDS.forEach((k) => { raw[k] = S[k]; });
     if (song.custom) raw.song = { title: song.title, key: song.key, beatsPerBar: song.beatsPerBar, chart: song.chart };
     else raw.songId = song.id;
@@ -928,6 +1019,7 @@
     stop();
     EX_FIELDS.forEach((k) => { S[k] = ex[k]; });
     S.songId = songId;
+    if (ex.scales) S.scalePicks[songId] = Object.assign({}, ex.scales); else delete S.scalePicks[songId];
     S.loop = ex.loop ? { from: ex.loop.from, to: ex.loop.to } : null;
     S.trainer = Object.assign({}, ex.trainer);
     if (S.trainer.on) S.tempo = S.trainer.from;
@@ -1262,9 +1354,9 @@
     if (S.micLatency != null) $('mic-latency').value = S.micLatency;
   }
 
-  /* ---------- pattern templates: the five pattern settings, for any tune ---------- */
+  /* ---------- pattern templates: the pattern settings, for any tune ---------- */
 
-  const TPL_FIELDS = ['material', 'mode', 'startTone', 'dir', 'subdiv'];
+  const TPL_FIELDS = ['material', 'mode', 'startTone', 'dir', 'subdiv', 'approach', 'domRule'];
   const STARTERS = [
     { id: 'tp_s1', name: 'Arpeggios up from the root, 8ths', material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth' },
     { id: 'tp_s2', name: 'Arpeggios up from the 3rd, 8ths', material: 'arp', mode: 'restart', startTone: 1, dir: 1, subdiv: 'eighth' },
@@ -1275,7 +1367,10 @@
     { id: 'tp_s5', name: 'Connected scales, 8ths', material: 'scale', mode: 'connect', startTone: 0, dir: 1, subdiv: 'eighth' },
     { id: 'tp_s6', name: 'Guide tones: the 3rd of each chord, whole notes', material: 'arp', mode: 'restart', startTone: 1, dir: 1, subdiv: 'whole' },
     { id: 'tp_s7', name: 'Triads up from the root, quarter notes', material: 'triad', mode: 'restart', startTone: 0, dir: 1, subdiv: 'quarter' },
-  ];
+    { id: 'tp_s10', name: 'Arpeggios with a half step below each note, 8ths', material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth', approach: 'below' },
+    { id: 'tp_s11', name: 'Arpeggios with enclosures, triplets', material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'triplet', approach: 'enclosure' },
+    { id: 'tp_s12', name: 'Connected scales, altered and Lydian dominant on 7ths, 8ths', material: 'scale', mode: 'connect', startTone: 0, dir: 1, subdiv: 'eighth', domRule: 'melodic' },
+  ].map((t) => Object.assign({ approach: 'none', domRule: 'chart' }, t));
 
   function normalizeTpl(r) {
     if (!r || typeof r !== 'object') return null;
@@ -1289,11 +1384,15 @@
       startTone: num(r.startTone, 0, 3, 0),
       dir: [1, -1, 2, -2].includes(+r.dir) ? +r.dir : 1,
       subdiv: oneOf(r.subdiv, ['whole', 'half', 'quarter', 'eighth', 'triplet', 'sixteenth'], 'eighth'),
+      approach: oneOf(r.approach, ['none', 'below', 'enclosure'], 'none'),
+      domRule: oneOf(r.domRule, ['chart', 'melodic', 'harmonic'], 'chart'),
     };
   }
 
-  // The starting note only matters when the line restarts on each chord.
-  const tplMatches = (t) => TPL_FIELDS.every((k) => (k === 'startTone' && S.mode === 'connect') || t[k] === S[k]);
+  // A setting that has no effect on the line as it stands does not count: the starting note when the line
+  // connects, lead-in notes when it plays scales, the dominant rule when no scale is in play.
+  const tplMatches = (t) => TPL_FIELDS.every((k) => (k === 'startTone' && S.mode === 'connect')
+    || (k === 'approach' && S.material === 'scale') || (k === 'domRule' && !usesScales()) || t[k] === S[k]);
   const currentTemplate = () => S.templates.find(tplMatches) || STARTERS.find(tplMatches) || null;
 
   function fillTemplates() {
@@ -1382,6 +1481,7 @@
     let song = editingId ? S.custom.find((c) => c.id === editingId) : null;
     if (!song) { song = { id: 'my-' + Date.now().toString(36), custom: true }; S.custom.push(song); }
     if (E.SONGS.some((b) => b.title === title)) title += ' (mine)';
+    if (song.chart !== chart) delete S.scalePicks[song.id]; // the picks belonged to the old chords
     Object.assign(song, { title, key, beatsPerBar: Number($('ed-time').value) || 4, chart });
     S.songId = song.id; S.transpose = 0; S.loop = null;
     fillSongSelect();
@@ -1424,6 +1524,7 @@
     $('ed-delete').addEventListener('click', () => {
       if (!editingId) return;
       S.custom = S.custom.filter((c) => c.id !== editingId);
+      delete S.scalePicks[editingId];
       S.songId = DEFAULTS.songId; S.transpose = 0; S.loop = null;
       fillSongSelect(); refresh(true); fillEditor();
       edMsg('Chart deleted.');
@@ -1460,6 +1561,7 @@
         const key = seg.dataset.key;
         S[key] = seg.dataset.num ? Number(b.dataset.val) : b.dataset.val;
         if (key === 'repeat') { dropFutureLines(); syncControls(); describeLine(V.line || getLine(V.chorus)); saveState(); return; }
+        if (key === 'domRule') { rescale(); return; }
         if (key === 'labels') { syncControls(); if (V.bar >= 0 && M.total) drawDots(M.an.bars[V.bar].chords[Math.max(0, V.ci)]); saveState(); return; }
         refresh(false);
       });

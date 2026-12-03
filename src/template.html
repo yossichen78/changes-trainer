@@ -205,10 +205,37 @@ input[type="range"] { accent-color: var(--root); }
 /* ---- chart ---- */
 .chart { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 2px solid var(--ink); border-left: 2px solid var(--ink); }
 .bar {
-  position: relative; display: flex; align-items: center; min-height: 52px; padding: 12px 8px 6px 10px;
-  font: inherit; color: var(--ink); text-align: left; cursor: pointer;
-  background: var(--surface); border: 0; border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink); border-radius: 0;
+  position: relative; display: flex; flex-direction: column; min-width: 0; color: var(--ink);
+  background: var(--surface); border: 0; border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink);
 }
+.bar-hit {
+  flex: 1 1 auto; display: flex; align-items: center; width: 100%; min-width: 0; min-height: 52px; padding: 12px 8px 6px 10px;
+  font: inherit; color: inherit; text-align: left; cursor: pointer; background: none; border: 0; border-radius: 0;
+}
+/* the scale under each chord: shown when the line uses scales; a tap opens the list for that chord */
+.scs { display: none; gap: 6px; min-width: 0; padding: 0 8px 6px 10px; }
+.chart.with-scales .scs { display: flex; }
+.scw { min-width: 0; display: flex; }
+.sc {
+  position: relative; display: inline-flex; align-items: center; gap: 3px; max-width: 100%; min-height: 22px; padding: 0 6px;
+  border: 1px solid var(--rule); border-radius: 6px; font-size: 11px; font-weight: 600; line-height: 1; color: var(--muted); cursor: pointer;
+}
+.sc-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sc-x { display: none; white-space: nowrap; }
+.sc:not(.fixed)::after { content: ""; flex: none; width: 0; height: 0; border-left: 3.5px solid transparent; border-right: 3.5px solid transparent; border-top: 4.5px solid currentColor; opacity: 0.7; }
+.sc.fixed { border-color: transparent; padding-left: 0; cursor: default; }
+.sc.picked { color: var(--ink); border-color: var(--ink); }
+.sc select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; font-size: 16px; }
+.sc:focus-within { outline: 2px solid var(--hit); outline-offset: 1px; }
+.bar.cur .sc { color: var(--on-hit); border-color: color-mix(in srgb, var(--on-hit) 55%, transparent); }
+.bar.cur .sc.fixed { border-color: transparent; }
+.bar.out .sc.picked { color: var(--muted); border-color: var(--muted); }
+/* lead-in notes in the tab sit back from the chord tones they lead to */
+.n.ap text { font-weight: 500; fill: var(--muted); }
+.n.ap.on text { fill: var(--on-hit); }
+.n.ap.ok text { fill: var(--on-good); }
+.n.ap.bad text { fill: var(--on-root); }
+.n.ap.off text { fill: var(--good); }
 .bar .num { position: absolute; top: 2px; left: 5px; font-size: 10px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
 .bar .chs { display: flex; width: 100%; gap: 6px; min-width: 0; }
 .bar .ch { min-width: 0; }
@@ -410,6 +437,8 @@ body.dock-on .wrap { padding-bottom: 104px; }
 
 /* touch screens: everything you tap is finger-sized, and typing does not zoom the page */
 @media (pointer: coarse) {
+  .sc { min-height: 30px; font-size: 12px; }
+  .scs { padding-bottom: 7px; }
   details.fold > summary { min-height: 44px; }
   .panel.fold, .stagebox { padding-top: 4px; padding-bottom: 4px; }
   .panel.fold[open], .stagebox[open] { padding-bottom: 14px; }
@@ -442,7 +471,14 @@ body.dock-on .wrap { padding-bottom: 104px; }
   .panel, .panel.fold { padding-left: 12px; padding-right: 12px; }
   .stagebox { padding-left: 12px; padding-right: 12px; }
   .chart { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .bar { min-height: 46px; padding: 13px 2px 5px 5px; }
+  .bar-hit { min-height: 46px; padding: 13px 2px 5px 5px; }
+  .scs { gap: 3px; padding: 0 2px 5px 4px; }
+  .sc { padding: 0 4px; font-size: 10.5px; gap: 2px; }
+  .seg[data-key="approach"] button, .seg[data-key="domRule"] button { flex: 1 1 30%; }
+  .bar.multi .sc-t { display: none; }
+  .bar.multi .sc-x { display: inline; }
+  .bar.multi .sc { padding: 0 3px; }
+  .bar.multi .sc::after { display: none; }
   .bar .num { top: 1px; left: 3px; font-size: 9px; }
   .bar .chs { gap: 3px; }
   .chord { font-size: 16px; }
@@ -551,8 +587,16 @@ body.dock-on .wrap { padding-bottom: 104px; }
         <div class="seg" role="radiogroup" aria-labelledby="l-subdiv" data-key="subdiv">
           <button type="button" role="radio" data-val="whole">Whole</button><button type="button" role="radio" data-val="half">Half</button><button type="button" role="radio" data-val="quarter">Quarter</button><button type="button" role="radio" data-val="eighth">8ths</button><button type="button" role="radio" data-val="triplet">Triplets</button><button type="button" role="radio" data-val="sixteenth">16ths</button>
         </div></div>
+      <div class="ctl"><span class="ctl-label" id="l-approach">Lead-in notes</span>
+        <div class="seg" role="radiogroup" aria-labelledby="l-approach" data-key="approach">
+          <button type="button" role="radio" data-val="none">None</button><button type="button" role="radio" data-val="below">Half step below</button><button type="button" role="radio" data-val="enclosure">Enclosure</button>
+        </div></div>
+      <div class="ctl"><span class="ctl-label" id="l-domrule">Scales on dominant 7ths</span>
+        <div class="seg" role="radiogroup" aria-labelledby="l-domrule" data-key="domRule">
+          <button type="button" role="radio" data-val="chart">As the chart says</button><button type="button" role="radio" data-val="melodic">Altered / Lydian dominant</button><button type="button" role="radio" data-val="harmonic">Harmonic minor</button>
+        </div></div>
     </div>
-    <p class="hint">A template saves these five settings and works on any tune. Position, tempo and the tune stay as they are.</p>
+    <p class="hint">A template saves these settings and works on any tune. Position, tempo, the tune and scales chosen for single chords stay as they are.</p>
     </div>
   </details>
 
@@ -708,6 +752,7 @@ body.dock-on .wrap { padding-bottom: 104px; }
         </div></div>
     </div>
     <div id="chart" class="chart"></div>
+    <p class="hint" id="scale-hint" hidden></p>
     <p class="hint">Click a bar to loop it, a second bar to stretch the loop. Changing the loop keeps the notes already on those bars.</p>
     </div>
   </details>

@@ -29,7 +29,19 @@
     wholeTone: { name: 'whole tone', ivs: [0, 2, 4, 6, 8, 10] },
     dimWH: { name: 'diminished (whole-half)', ivs: [0, 2, 3, 5, 6, 8, 9, 11] },
     lydAug: { name: 'Lydian augmented', ivs: [0, 2, 4, 6, 8, 9, 11] },
+    harmMinor: { name: 'harmonic minor', ivs: [0, 2, 3, 5, 7, 8, 11] },
+    locrian2: { name: 'Locrian natural 2', ivs: [0, 2, 3, 5, 6, 8, 10] },
+    dimHW: { name: 'diminished (half-whole)', ivs: [0, 1, 3, 4, 6, 7, 9, 10] },
   };
+  // Where each mode comes from: [semitones up from the chord root to the parent's root, parent scale].
+  // G altered is Ab melodic minor; G Lydian dominant is D melodic minor; G Phrygian dominant is C harmonic minor.
+  const PARENTS = {
+    dorian: [10, 'ionian'], phrygian: [8, 'ionian'], lydian: [7, 'ionian'], mixolydian: [5, 'ionian'],
+    aeolian: [3, 'ionian'], locrian: [1, 'ionian'],
+    altered: [1, 'melMinor'], lydDom: [7, 'melMinor'], mixb6: [5, 'melMinor'], locrian2: [3, 'melMinor'], lydAug: [9, 'melMinor'],
+    phrygDom: [5, 'harmMinor'],
+  };
+  Object.keys(PARENTS).forEach((id) => { SCALES[id].parent = PARENTS[id]; });
   const MODE_BY_OFFSET = { 0: 'ionian', 2: 'dorian', 4: 'phrygian', 5: 'lydian', 7: 'mixolydian', 9: 'aeolian', 11: 'locrian' };
 
   /* ---------- note + chord parsing ---------- */
@@ -256,9 +268,52 @@
     return c.kind === 'min' ? 'dorian' : c.kind === 'hdim' ? 'locrian' : 'ionian';
   }
 
+  // The scales worth offering on one chord, most usual first. The automatic choice is always among them.
+  function scaleOptions(c, autoId) {
+    let ids;
+    if (c.kind === 'dom') ids = ['mixolydian', 'lydDom', 'altered', 'phrygDom', 'mixb6', 'dimHW', 'wholeTone'];
+    else if (c.kind === 'maj') ids = c.fifth === 8 ? ['lydAug', 'ionian', 'lydian'] : ['ionian', 'lydian'];
+    else if (c.kind === 'min') ids = ['dorian', 'aeolian', 'phrygian', 'melMinor', 'harmMinor'];
+    else if (c.kind === 'minmaj') ids = ['melMinor', 'harmMinor'];
+    else if (c.kind === 'hdim') ids = ['locrian', 'locrian2'];
+    else if (c.kind === 'aug') ids = ['wholeTone', 'lydAug'];
+    else ids = [];
+    if (autoId && !ids.includes(autoId)) ids = [autoId].concat(ids);
+    return ids;
+  }
+
+  /*
+   * A rule for dominant 7ths whose symbol does not already spell out its alterations.
+   *   'melodic'  : altered when it resolves down a fifth, Lydian dominant when it does not
+   *   'harmonic' : Phrygian dominant (harmonic minor of the chord it resolves to) when it resolves down a fifth
+   * Returns null where the rule leaves the chord alone.
+   */
+  function ruleScale(i, occs, tonic, rule) {
+    const c = occs[i];
+    if ((rule !== 'melodic' && rule !== 'harmonic') || c.kind !== 'dom' || fixedScale(c)) return null;
+    const n = occs.length;
+    let j = 1;
+    while (j < n && occs[mod(i + j, n)].kind === 'dom' && occs[mod(i + j, n)].rootPc === c.rootPc) j++; // G7 G7b9 counts as one G7
+    const next = occs[mod(i + j, n)];
+    const resolves = n > 1 && mod(next.rootPc - c.rootPc, 12) === 5;
+    const prev = occs[mod(i - 1, n)];
+    const ownTwo = n > 1 && (prev.kind === 'min' || prev.kind === 'hdim') && mod(prev.rootPc - c.rootPc, 12) === 7;
+    // the home chord of a blues is a dominant 7th that is not on its way anywhere
+    if (tonic && !tonic.minor && c.rootPc === tonic.pc && !ownTwo) return null;
+    if (rule === 'harmonic') return resolves ? 'phrygDom' : null;
+    const natural = /(^|[^b#])(9|13)/.test(c.suffix); // G9 and G13 ask for a natural 9 or 13, which altered does not have
+    if (resolves) return natural ? null : 'altered';
+    return 'lydDom';
+  }
+
   /* ---------- analysis: song -> bars of timed, transposed chords with scales ---------- */
 
-  function analyze(song, transpose) {
+  /*
+   * opts.domRule: 'chart' (default) | 'melodic' | 'harmonic', see ruleScale.
+   * opts.picks: { occ index: scale id } chosen by hand. A pick wins over the rule, the rule over the automatic choice.
+   * Each chord gets scale = { id, name, ivs, auto, picked, options } and occ, the index picks are keyed by.
+   */
+  function analyze(song, transpose, opts) {
     const parsed = parseChart(song.chart);
     const key = keyInfo(song.key);
     const tr = mod(transpose || 0, 12);
@@ -322,13 +377,24 @@
       else { occs.push(c); c.occ = occs.length - 1; }
     });
     const tonic = { pc: mod(key.pc + tr, 12), minor: key.minor };
-    const occScale = occs.map((_, i) => chooseScaleId(i, occs, majorPc, tonic));
+    const o = opts || {};
+    const picks = o.picks && typeof o.picks === 'object' ? o.picks : {};
+    const occScale = occs.map((c, i) => {
+      const auto = chooseScaleId(i, occs, majorPc, tonic);
+      const ruled = ruleScale(i, occs, tonic, o.domRule);
+      const options = scaleOptions(c, auto);
+      const pick = options.includes(picks[i]) ? picks[i] : null;
+      return { auto, options, picked: !!pick, id: pick || ruled || auto };
+    });
     flat.forEach((c) => {
-      const sc = SCALES[occScale[c.occ]];
+      const os = occScale[c.occ];
+      const sc = SCALES[os.id];
       const ivs = sc.ivs.slice();
-      c.arp.forEach((iv) => { if (!ivs.includes(iv)) ivs.push(iv); });
+      // The automatic scale is stretched to hold every chord tone. A scale asked for by hand or by rule is
+      // played as it is: altered has no natural 5th even when the chord symbol is a plain G7.
+      if (os.id === os.auto) c.arp.forEach((iv) => { if (!ivs.includes(iv)) ivs.push(iv); });
       ivs.sort((a, b) => a - b);
-      c.scale = { id: occScale[c.occ], name: sc.name, ivs };
+      c.scale = { id: os.id, name: sc.name, ivs, auto: os.auto, picked: os.picked, options: os.options };
     });
 
     const keyPc = mod(key.pc + tr, 12);
@@ -395,15 +461,46 @@
     return null;
   }
 
+  // Where to play a note that may sit just outside the position: inside it if it is there, otherwise one fret
+  // below or above the window, on the string nearest to the note it leads to.
+  function locate(pitch, pmap, pos, span, nearS) {
+    const hit = pmap.get(pitch);
+    if (hit) return hit;
+    const lo = Math.max(0, pos - 1), hi = pos + span;
+    let best = null;
+    for (let s = 0; s < 6; s++) {
+      const f = pitch - TUNING[s];
+      if (f < lo || f > hi) continue;
+      const cost = Math.abs(s - nearS);
+      if (!best || cost < best.cost) best = { s, f, cost };
+    }
+    return best ? { s: best.s, f: best.f } : null;
+  }
+
+  // The next note of the chord's scale above a pitch.
+  function scaleStepAbove(ch, pitch) {
+    for (let d = 1; d <= 4; d++) if (ch.scale.ivs.includes(mod(pitch + d - ch.rootPc, 12))) return pitch + d;
+    return pitch + 2;
+  }
+
   /*
    * opts: { material: 'arp'|'triad'|'scale', mode: 'restart'|'connect', startTone: 0..3,
-   *         dir: 1|-1|2|-2, subdiv: 'whole'|'half'|'quarter'|'eighth'|'triplet'|'sixteenth', pos, span }
+   *         dir: 1|-1|2|-2, subdiv: 'whole'|'half'|'quarter'|'eighth'|'triplet'|'sixteenth', pos, span,
+   *         approach: 'none'|'below'|'enclosure' }
    * range: { from, to } bar indices, inclusive. state carries the connected line across choruses.
+   *
+   * approach (arpeggios and triads only) leads into every chord tone:
+   *   'below'     : chord tone, then the half step below the next chord tone
+   *   'enclosure' : chord tone, then the scale step above the next chord tone, then the half step below it
+   * Every chord starts on a chord tone; the notes before a change lead into the first tone of the new chord.
+   * Lead-in notes carry ap: 'low' | 'up'. Every note carries cp, the chord tone the line last landed on.
    */
   function generateLine(an, range, opts, state) {
     const pmap = positionMap(opts.pos, opts.span);
     const step = opts.subdiv === 'whole' ? an.ticksPerBar : SUBDIV[opts.subdiv];
+    const group = opts.material === 'scale' ? 1 : opts.approach === 'below' ? 2 : opts.approach === 'enclosure' ? 3 : 1;
     const notes = [];
+    const chordOf = []; // the chord sounding under each note
     // dir: 1 up, -1 down, 2 up on one chord then down on the next, -2 the reverse
     const baseDir = opts.dir < 0 ? -1 : 1;
     const alternate = Math.abs(opts.dir) === 2;
@@ -413,6 +510,8 @@
     // connected + alternating: every chord slot has a heading; the next slot takes the opposite one
     let slotKey = null;
     let slotDir = state ? (state.slot != null ? state.slot : state.dir) : -baseDir; // heading of the slot before this range
+    let hereKey = null, hereAt = 0; // which chord we are in, and how many notes into it
+    let lastTone = null;
 
     for (let b = range.from; b <= range.to; b++) {
       const bar = an.bars[b];
@@ -422,10 +521,18 @@
         let avail = cache.get(ch);
         if (!avail) { avail = availPitches(ch, opts.material, pmap); cache.set(ch, avail); }
         if (!avail.length) continue;
+        const key = b + ':' + ci;
+        if (key !== hereKey) { hereKey = key; hereAt = 0; } else hereAt++;
+        const tick = (b - range.from) * an.ticksPerBar + t;
+
+        if (group > 1 && hereAt % group !== 0 && lastTone) { // a lead-in note, filled in below once its target is known
+          notes.push({ tick, dur: step, pitch: 0, s: 0, f: 0, iv: 0, bar: b, ci, d: lastTone.d, sd: lastTone.sd, cp: lastTone.pitch, ap: 'low' });
+          chordOf.push(ch);
+          continue;
+        }
         let pitch;
 
         if (opts.mode === 'connect') {
-          const key = b + ':' + ci;
           if (key !== slotKey) {
             slotKey = key;
             slotDir = -slotDir;
@@ -439,8 +546,7 @@
           }
           st.pitch = pitch;
         } else {
-          const segKey = b + ':' + ci;
-          if (!seg || seg.key !== segKey) {
+          if (!seg || seg.key !== key) {
             let pc = mod(ch.rootPc + (ch.arp[opts.startTone] != null ? ch.arp[opts.startTone] : 0), 12);
             let cands = avail.filter((p) => mod(p, 12) === pc);
             if (!cands.length) cands = avail.filter((p) => mod(p, 12) === ch.rootPc);
@@ -449,7 +555,7 @@
             let idx;
             if (cands.length) idx = avail.indexOf(dir > 0 ? cands[0] : cands[cands.length - 1]);
             else idx = dir > 0 ? 0 : avail.length - 1;
-            seg = { key: segKey, idx, dir };
+            seg = { key, idx, dir };
           } else {
             let ni = seg.idx + seg.dir;
             if (ni < 0 || ni >= avail.length) { seg.dir = -seg.dir; ni = seg.idx + seg.dir; }
@@ -460,12 +566,40 @@
         }
 
         const loc = pmap.get(pitch);
-        notes.push({
-          tick: (b - range.from) * an.ticksPerBar + t, dur: step, pitch,
+        lastTone = {
+          tick, dur: step, pitch,
           s: loc.s, f: loc.f, iv: mod(pitch - ch.rootPc, 12), bar: b, ci,
           d: opts.mode === 'connect' ? st.dir : seg.dir,
           sd: opts.mode === 'connect' ? slotDir : seg.dir,
-        });
+          cp: pitch,
+        };
+        notes.push(lastTone);
+        chordOf.push(ch);
+      }
+    }
+
+    if (group > 1) {
+      // Walk back from the end so each lead-in note knows the chord tone it leads to and how far away it is.
+      // The last ones in the range lead round to the first chord tone again.
+      let target = notes.findIndex((n) => !n.ap), dist = 0;
+      const first = target;
+      for (let i = notes.length - 1; i >= 0 && first >= 0; i--) {
+        const n = notes[i];
+        if (!n.ap) { target = i; dist = 0; continue; }
+        dist = target > i ? target - i : notes.length - i + first;
+        const tg = notes[target], tch = chordOf[target];
+        const tries = dist >= 2 && group === 3
+          ? [['up', scaleStepAbove(tch, tg.pitch)], ['low', tg.pitch - 2]]   // no room above: two half steps from below
+          : [['low', tg.pitch - 1], ['up', scaleStepAbove(tch, tg.pitch)]];  // below the lowest note: come from above
+        let done = false;
+        for (const [kind, p] of tries) {
+          const loc = locate(p, pmap, opts.pos, opts.span, tg.s);
+          if (!loc) continue;
+          n.pitch = p; n.s = loc.s; n.f = loc.f; n.ap = kind; done = true;
+          break;
+        }
+        if (!done) { n.pitch = tg.pitch; n.s = tg.s; n.f = tg.f; n.ap = 'low'; }
+        n.iv = mod(n.pitch - chordOf[i].rootPc, 12);
       }
     }
     return { notes, endState: st };
@@ -481,14 +615,15 @@
     for (let b = range.from; b <= range.to; b++) {
       const base = (b - range.from) * an.ticksPerBar;
       for (const ch of an.bars[b].chords) {
-        const tones = ch.arp.length >= 4 ? ch.arp.slice(1) : ch.arp;
+        const has5 = !ch.scale || ch.scale.ivs.includes(ch.fifth); // altered and whole tone have no natural 5th
+        const tones = (ch.arp.length >= 4 ? ch.arp.slice(1) : ch.arp).filter((iv) => has5 || iv !== ch.fifth);
         const pitches = tones.map((iv) => lowestAtOrAbove(mod(ch.rootPc + iv, 12), 52)).sort((a, c) => a - c);
         add(base + ch.startTick, { type: 'chord', pitches, dur: ch.durTicks });
         const bassPc = ch.bassPc != null ? ch.bassPc : ch.rootPc;
         const bass = lowestAtOrAbove(bassPc, 33); // A1 and up, so it survives laptop speakers
         if (ch.durTicks >= 4 * TPB) {
           add(base + ch.startTick, { type: 'bass', pitch: bass, dur: 2 * TPB });
-          const fifth = ch.bassPc != null ? bass : (bass + ch.fifth <= 47 ? bass + ch.fifth : bass + ch.fifth - 12);
+          const fifth = ch.bassPc != null || !has5 ? bass : (bass + ch.fifth <= 47 ? bass + ch.fifth : bass + ch.fifth - 12);
           add(base + ch.startTick + 2 * TPB, { type: 'bass', pitch: fifth, dur: 2 * TPB });
         } else add(base + ch.startTick, { type: 'bass', pitch: bass, dur: ch.durTicks });
       }
@@ -794,6 +929,7 @@
 
   const api = {
     TPB, TUNING, SUBDIV, SCALES, DEGREE_LABELS, SONGS, mod,
+    scaleOptions,
     parseNoteName, parseChord, parseChart, keyInfo, keyNameFor, makeSpeller,
     analyze, positionMap, chordDots, generateLine, buildBacking,
     detectPitch, freqToMidi, midiToFreq, createScorer, DET_LAG,

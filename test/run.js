@@ -119,3 +119,101 @@ assert.strictEqual(E.parseChord('Xyz'), null); assert.strictEqual(E.parseChord('
   assert.strictEqual(plain, 'Bb2 C3 Eb3 G3 Bb3 C4 Eb4 G4 A4 C5 A4 F4');
 }
 console.log('all assertions passed');
+
+// ---- scales per chord: options, the dominant rule, picks
+{
+  const al = E.SONGS.find((s) => s.id === 'autumn-leaves');
+  const plain = E.analyze(al, 0), mel = E.analyze(al, 0, { domRule: 'melodic' }), har = E.analyze(al, 0, { domRule: 'harmonic' });
+  const ch = (an, bar, i) => an.bars[bar].chords[i || 0];
+  // every mode is its parent scale started somewhere else
+  for (const [id, sc] of Object.entries(E.SCALES)) {
+    if (!sc.parent) continue;
+    const rot = E.SCALES[sc.parent[1]].ivs.map((v) => (v + sc.parent[0]) % 12).sort((a, b) => a - b);
+    assert.deepStrictEqual(sc.ivs.slice().sort((a, b) => a - b), rot, id + ' parent');
+  }
+  // the automatic choice is always on offer, in all tunes
+  for (const s of E.SONGS) for (const b of E.analyze(s, 0).bars) for (const c of b.chords) {
+    assert.ok(c.scale.options.includes(c.scale.id) || c.scale.options.length === 0, s.title + ' ' + c.display);
+    assert.strictEqual(c.scale.id, c.scale.auto); assert.strictEqual(c.scale.picked, false);
+  }
+  // F7 -> Bbmaj7 resolves down a fifth: altered, played as it is (no natural 5th, both 9ths)
+  assert.strictEqual(ch(plain, 1).scale.id, 'mixolydian');
+  assert.strictEqual(ch(mel, 1).scale.id, 'altered');
+  assert.deepStrictEqual(ch(mel, 1).scale.ivs, [0, 1, 3, 4, 6, 8, 10]);
+  assert.strictEqual(ch(har, 1).scale.id, 'phrygDom');
+  assert.strictEqual(ch(mel, 0).scale.id, ch(plain, 0).scale.id); // the rule only touches dominant 7ths
+  // a dominant that does not resolve down a fifth: Lydian dominant (Blues for Alice bar 7, D7 -> Abm7)
+  const bfa = E.analyze(E.SONGS.find((s) => s.id === 'blues-for-alice'), 0, { domRule: 'melodic' });
+  const d7 = bfa.bars[6].chords.find((c) => c.display === 'D7');
+  assert.strictEqual(d7.scale.id, 'lydDom');
+  // the home chord of a blues stays as it was; a symbol that spells its alterations wins over the rule
+  const ntt = E.analyze(E.SONGS.find((s) => s.id === 'nows-the-time'), 0, { domRule: 'melodic' });
+  assert.strictEqual(ntt.bars[0].chords[0].scale.id, 'mixolydian');
+  const train = E.analyze(E.SONGS.find((s) => s.id === 'take-the-a-train'), 0, { domRule: 'melodic' });
+  assert.strictEqual(train.bars[2].chords[0].scale.id, 'lydDom'); // D7#11
+  // a pick wins over the rule, covers every bar of that chord, and survives transposition; a wrong pick is ignored
+  const occ = ch(plain, 1).occ;
+  const picked = E.analyze(al, 3, { domRule: 'melodic', picks: { [occ]: 'lydDom', [ch(plain, 0).occ]: 'altered' } });
+  assert.strictEqual(ch(picked, 1).scale.id, 'lydDom'); assert.strictEqual(ch(picked, 1).scale.picked, true);
+  assert.strictEqual(ch(picked, 1).scale.auto, 'mixolydian');
+  assert.strictEqual(ch(picked, 0).scale.id, ch(plain, 0).scale.id); // altered is not a scale for a minor 7th
+  // backing: no natural 5th under an altered dominant, in the chord or the bass
+  const back = E.buildBacking(mel, { from: 1, to: 1 });
+  const evs = [...back.values()].flat();
+  const root = ch(mel, 1).rootPc;
+  assert.ok(evs.filter((e) => e.type === 'chord').every((e) => e.pitches.every((p) => (p - root + 120) % 12 !== 7)));
+  assert.ok(evs.filter((e) => e.type === 'bass').every((e) => (e.pitch - root + 120) % 12 === 0));
+  console.log('scales: rule, picks and options ok');
+}
+
+// ---- lead-in notes: half step below, and enclosures
+{
+  let lines = 0, leadIns = 0, fallbacks = 0;
+  for (const s of E.SONGS) {
+    const an = E.analyze(s, 0);
+    const nb = an.bars.length;
+    for (const approach of ['below', 'enclosure']) for (const mode of ['restart', 'connect']) for (const subdiv of ['quarter', 'eighth', 'triplet', 'sixteenth'])
+      for (const [pos, span] of [[0, 4], [5, 5], [9, 4], [12, 6]]) for (const material of ['arp', 'triad']) {
+        const base = { material, mode, startTone: 1, dir: 2, subdiv, pos, span };
+        const L = E.generateLine(an, { from: 0, to: nb - 1 }, Object.assign({ approach }, base));
+        const plain = E.generateLine(an, { from: 0, to: nb - 1 }, Object.assign({ approach: 'none' }, base));
+        assert.strictEqual(L.notes.length, plain.notes.length, 'same number of notes');
+        lines++;
+        const tones = L.notes.map((n, i) => (n.ap ? -1 : i)).filter((i) => i >= 0);
+        let seen = null;
+        L.notes.forEach((n, i) => {
+          assert.ok(n.f >= Math.max(0, pos - 1) && n.f <= pos + span, 'at most one fret outside the position');
+          assert.strictEqual(E.TUNING[n.s] + n.f, n.pitch);
+          const key = n.bar + ':' + n.ci;
+          if (key !== seen) { assert.ok(!n.ap, s.title + ': every chord starts on a chord tone'); seen = key; }
+          if (!n.ap) {
+            const c = an.bars[n.bar].chords[n.ci];
+            assert.ok((material === 'triad' ? c.triad : c.arp).includes(n.iv), 'chord tone');
+            assert.strictEqual(n.cp, n.pitch);
+            return;
+          }
+          leadIns++;
+          const ti = tones.find((k) => k > i) ?? tones[0];
+          const tg = L.notes[ti], tch = an.bars[tg.bar].chords[tg.ci];
+          const dist = ti > i ? ti - i : L.notes.length - i + ti;
+          if (n.ap === 'low' && dist === 1) { if (n.pitch !== tg.pitch - 1) fallbacks++; }
+          else if (n.ap === 'up') {
+            assert.ok(n.pitch > tg.pitch && n.pitch - tg.pitch <= 4 && tch.scale.ivs.includes((n.pitch - tch.rootPc + 120) % 12), 'scale step above its target');
+            if (approach === 'enclosure' && dist === 2) assert.strictEqual(L.notes[i + 1 < L.notes.length ? i + 1 : 0].ap ? 'low' : 'tone', 'low');
+          } else fallbacks++;
+          assert.ok(Math.abs(n.pitch - tg.pitch) <= 4, 'a lead-in note stays next to its target');
+        });
+      }
+  }
+  // the textbook cases, bar 1 of Autumn Leaves (Cm7) in fifth position
+  const an = E.analyze(E.SONGS.find((s) => s.id === 'autumn-leaves'), 0);
+  const o = { material: 'arp', mode: 'restart', startTone: 0, dir: 1, pos: 5, span: 5 };
+  const names = (L, bar) => L.notes.filter((n) => n.bar === bar).map((n) => pn(n.pitch)).join(' ');
+  assert.strictEqual(names(E.generateLine(an, { from: 0, to: 0 }, Object.assign({ approach: 'below', subdiv: 'eighth' }, o)), 0), 'C3 D3 Eb3 F#3 G3 A3 Bb3 B2');
+  assert.strictEqual(names(E.generateLine(an, { from: 0, to: 0 }, Object.assign({ approach: 'enclosure', subdiv: 'triplet' }, o)), 0), 'C3 F3 D3 Eb3 A3 F#3 G3 C4 A3 Bb3 D3 B2');
+  // scales are left alone
+  const sc = Object.assign({}, o, { material: 'scale', subdiv: 'eighth' });
+  assert.deepStrictEqual(E.generateLine(an, { from: 0, to: 3 }, Object.assign({ approach: 'enclosure' }, sc)).notes.map((n) => n.pitch),
+    E.generateLine(an, { from: 0, to: 3 }, Object.assign({ approach: 'none' }, sc)).notes.map((n) => n.pitch));
+  console.log('lead-in notes:', lines, 'lines,', leadIns, 'lead-in notes,', fallbacks, 'fell back to another side (edge of the neck)');
+}
