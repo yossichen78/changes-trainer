@@ -4,8 +4,8 @@ const NAMES = ['C','Db','D','Eb','E','F','F#','G','Ab','A','Bb','B'];
 const pn = p => NAMES[p%12] + (Math.floor(p/12)-1);
 
 // 1. every built-in chart parses, bar counts
-const expectBars = {'autumn-leaves':32,'blue-bossa':16,'so-what':32,'how-high-the-moon':32,'all-the-things':36,'blues-for-alice':12,'st-thomas':16,'fly-me-to-the-moon':32,'take-the-a-train':32,'satin-doll':32,'girl-from-ipanema':40,'summertime':16,'all-of-me':32,'misty':32,'never-be-another-you':32,'stella-by-starlight':32,'my-funny-valentine':36,'just-friends':32,'green-dolphin-street':32,'solar':12,'tune-up':16,'black-orpheus':32,'have-you-met-miss-jones':32,'days-of-wine-and-roses':32,'nows-the-time':12,'oleo':32,'what-is-this-thing':32};
-assert.strictEqual(E.SONGS.length, 27);
+const expectBars = {'jazz-blues-f':12,'d-natural-blues':12,'west-coast-blues':24,'donna-lee':32,'someday-my-prince':32,'in-a-sentimental-mood':32,'autumn-leaves':32,'blue-bossa':16,'so-what':32,'how-high-the-moon':32,'all-the-things':36,'blues-for-alice':12,'st-thomas':16,'fly-me-to-the-moon':32,'take-the-a-train':32,'satin-doll':32,'girl-from-ipanema':40,'summertime':16,'all-of-me':32,'misty':32,'never-be-another-you':32,'stella-by-starlight':32,'my-funny-valentine':36,'just-friends':32,'green-dolphin-street':32,'solar':12,'tune-up':16,'black-orpheus':32,'have-you-met-miss-jones':32,'days-of-wine-and-roses':32,'nows-the-time':12,'oleo':32,'what-is-this-thing':32};
+assert.strictEqual(E.SONGS.length, 33);
 for (const s of E.SONGS) {
   const an = E.analyze(s, 0);
   assert.deepStrictEqual(an.errors, [], s.title);
@@ -64,7 +64,7 @@ for (const s of E.SONGS) for (const tr of [0,5]) { const an=E.analyze(s,tr);
   for (const pos of [0,3,7,12]) for (const span of [4,5,6]) {
     for (const dir of [-1, 2]) { const o={material,mode,startTone:3,dir,subdiv,pos,span};
     const l=E.generateLine(an,{from:0,to:an.bars.length-1},o,null);
-    const per = subdiv==='whole'?1:an.ticksPerBar/({half:24,quarter:12,eighth:6,triplet:4,sixteenth:3}[subdiv]);
+    const per = subdiv==='whole'?1:Math.ceil(an.ticksPerBar/({half:24,quarter:12,eighth:6,triplet:4,sixteenth:3}[subdiv])); // a bar of 3 holds two half notes
     assert.strictEqual(l.notes.length, an.bars.length*per);
     for (const n of l.notes) { const ch=an.bars[n.bar].chords[n.ci]; const ivs = material==='triad'?ch.triad:material==='scale'?ch.scale.ivs:ch.arp;
       assert(ivs.includes(n.iv), s.title+' '+ch.display+' iv '+n.iv); assert(n.f>=pos&&n.f<pos+span); count++; } }
@@ -216,4 +216,35 @@ console.log('all assertions passed');
   assert.deepStrictEqual(E.generateLine(an, { from: 0, to: 3 }, Object.assign({ approach: 'enclosure' }, sc)).notes.map((n) => n.pitch),
     E.generateLine(an, { from: 0, to: 3 }, Object.assign({ approach: 'none' }, sc)).notes.map((n) => n.pitch));
   console.log('lead-in notes:', lines, 'lines,', leadIns, 'lead-in notes,', fallbacks, 'fell back to another side (edge of the neck)');
+}
+
+// ---- backing rhythms
+{
+  const flat = (m) => [...m.entries()].flatMap(([t, evs]) => evs.map((e) => Object.assign({ t }, e)));
+  for (const s of E.SONGS) {
+    const an = E.analyze(s, 0), nb = an.bars.length;
+    assert.ok(['swing', 'bossa', 'ballad'].includes(s.style), s.title + ' has a backing rhythm');
+    for (const style of ['swing', 'bossa', 'ballad']) for (const swung of [false, true]) {
+      const evs = flat(E.buildBacking(an, { from: 0, to: nb - 1 }, { style, swung }));
+      assert.ok(evs.every((e) => e.t >= 0 && e.t < nb * an.ticksPerBar && e.dur > 0), s.title + ' ' + style);
+      assert.ok(evs.filter((e) => e.type === 'bass').every((e) => e.pitch >= 28 && e.pitch <= 55), s.title + ' bass range');
+      // every chord is heard, and the bass plays its root (or the slash bass) where it starts
+      for (const b of an.bars) for (const c of b.chords) {
+        const t0 = b.index * an.ticksPerBar + c.startTick;
+        const here = evs.filter((e) => e.t >= t0 && e.t < t0 + c.durTicks);
+        assert.ok(here.some((e) => e.type === 'chord'), s.title + ' ' + style + ' chord ' + c.display);
+        const first = evs.find((e) => e.t === t0 && e.type === 'bass');
+        assert.ok(first && (first.pitch - (c.bassPc != null ? c.bassPc : c.rootPc)) % 12 === 0, s.title + ' ' + style + ' root under ' + c.display);
+      }
+    }
+  }
+  const al = E.analyze(E.SONGS.find((s) => s.id === 'autumn-leaves'), 0);
+  const sw = flat(E.buildBacking(al, { from: 0, to: 0 }, { style: 'swing', swung: true }));
+  assert.deepStrictEqual(sw.filter((e) => e.type === 'bass').map((e) => e.t), [0, 12, 24, 36]); // four to the bar
+  assert.deepStrictEqual(sw.filter((e) => e.type === 'chord').map((e) => e.t), [0, 20]);        // 1 and the swung "and" of 2
+  assert.deepStrictEqual(flat(E.buildBacking(al, { from: 0, to: 0 }, { style: 'swing' })).filter((e) => e.type === 'chord').map((e) => e.t), [0, 18]);
+  assert.deepStrictEqual(flat(E.buildBacking(al, { from: 0, to: 0 }, { style: 'bossa' })).filter((e) => e.type === 'chord').map((e) => e.t), [0, 18, 36]);
+  const wz = flat(E.buildBacking(E.analyze(E.SONGS.find((s) => s.id === 'someday-my-prince'), 0), { from: 0, to: 0 }, { style: 'swing' }));
+  assert.deepStrictEqual(wz.map((e) => e.type + e.t), ['bass0', 'chord12', 'chord24']);          // a tune in 3 is a waltz
+  console.log('backing rhythms ok');
 }

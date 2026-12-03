@@ -487,7 +487,7 @@ body.dock-on .wrap { padding-bottom: 104px; }
   .practice .ctl { width: 100%; }
   .practice .seg, .stage-tools .seg, .ctl-inline .seg { display: flex; width: 100%; }
   .seg[data-key="dir"] button { flex: 1 1 40%; }
-  .seg[data-key="subdiv"] button { flex: 1 1 30%; }
+  .seg[data-key="subdiv"] button { flex: 1 1 22%; }
   .stage-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
   .stage-tools .ctl:first-child { grid-column: 1 / -1; }
   .stage .seg button { padding: 9px 4px; }
@@ -585,7 +585,7 @@ body.dock-on .wrap { padding-bottom: 104px; }
         </div></div>
       <div class="ctl"><span class="ctl-label" id="l-subdiv">Rhythm</span>
         <div class="seg" role="radiogroup" aria-labelledby="l-subdiv" data-key="subdiv">
-          <button type="button" role="radio" data-val="whole">Whole</button><button type="button" role="radio" data-val="half">Half</button><button type="button" role="radio" data-val="quarter">Quarter</button><button type="button" role="radio" data-val="eighth">8ths</button><button type="button" role="radio" data-val="triplet">Triplets</button><button type="button" role="radio" data-val="sixteenth">16ths</button>
+          <button type="button" role="radio" data-val="whole">Whole</button><button type="button" role="radio" data-val="half">Half</button><button type="button" role="radio" data-val="quarter">Quarter</button><button type="button" role="radio" data-val="eighth">8ths</button><button type="button" role="radio" data-val="swing">Swing 8ths</button><button type="button" role="radio" data-val="triplet">Triplets</button><button type="button" role="radio" data-val="sixteenth">16ths</button>
         </div></div>
       <div class="ctl"><span class="ctl-label" id="l-approach">Lead-in notes</span>
         <div class="seg" role="radiogroup" aria-labelledby="l-approach" data-key="approach">
@@ -709,8 +709,14 @@ body.dock-on .wrap { padding-bottom: 104px; }
         <div class="toggles">
           <label class="check"><input type="checkbox" id="countin"> Count-in</label>
           <label class="check"><input type="checkbox" id="click24"> Click on 2 and 4</label>
-          <label class="check"><input type="checkbox" id="swing"> Swing 8ths</label>
         </div>
+        <label class="field style-field"><span>Backing rhythm</span>
+          <select id="style">
+            <option value="auto">The tune's own</option>
+            <option value="swing">Swing · walking bass</option>
+            <option value="bossa">Bossa nova</option>
+            <option value="ballad">Ballad · long chords</option>
+          </select></label>
         <div class="mixer" aria-label="Volumes">
           <label><span class="mini-label">Click</span><input type="range" id="vol-click" min="0" max="100"></label>
           <label><span class="mini-label">Chords</span><input type="range" id="vol-chords" min="0" max="100"></label>

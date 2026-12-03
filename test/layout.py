@@ -26,7 +26,7 @@ with sync_playwright() as p:
     pg.click('#ex-fold summary'); pg.fill('#ex-name','Stella 1-3, 3rds in triplets'); pg.click('#ex-save')
     print('exercise summary     :', pg.inner_text('#ex-fold summary').replace('\n',' | '), '|', pg.inner_text('#loop-info'))
     pg.click('#trainer-fold summary'); pg.check('#trainer-on'); print('trainer summary      :', pg.inner_text('#trainer-sum'))
-    pg.click('#sound-fold summary'); pg.check('#swing'); pg.uncheck('#countin'); print('sound summary        :', pg.inner_text('#sound-sum'))
+    pg.click('#sound-fold summary'); pg.select_option('#style', 'bossa'); pg.uncheck('#countin'); print('sound summary        :', pg.inner_text('#sound-sum'))
     pg.click('#play'); pg.wait_for_timeout(1500); print('playing              :', pg.inner_text('#trainer-sum'), '|', pg.inner_text('#now-label')); pg.click('#play')
     pg.click('#tpl-delete'); print('template deleted     :', pg.inner_text('#tpl-msg'), '| now', sel())
     pg.reload(); pg.wait_for_timeout(500)

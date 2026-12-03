@@ -31,7 +31,7 @@
   const DEFAULTS = {
     songId: 'autumn-leaves', transpose: 0, tempo: 96, countIn: true, click24: false, swing: false,
     material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth', pos: 5, span: 5,
-    approach: 'none', domRule: 'chart', scalePicks: {},
+    approach: 'none', domRule: 'chart', scalePicks: {}, style: 'auto',
     labels: 'deg', loop: null, tabFull: false,
     vol: { click: 0.7, chords: 0.55, bass: 0.6, line: 0.7 }, custom: [],
     trainer: { on: false, from: 80, to: 140, step: 5 },
@@ -78,6 +78,8 @@
     if (!['deg', 'note'].includes(S.labels)) S.labels = 'deg';
     if (!['continue', 'same'].includes(S.repeat)) S.repeat = 'continue';
     if (!['none', 'below', 'enclosure'].includes(S.approach)) S.approach = 'none';
+    if (!['auto', 'swing', 'bossa', 'ballad'].includes(S.style)) S.style = 'auto';
+    S.swing = !!S.swing && S.subdiv === 'eighth'; // swing is a way of playing 8ths
     if (!['chart', 'melodic', 'harmonic'].includes(S.domRule)) S.domRule = 'chart';
     const sp = S.scalePicks && typeof S.scalePicks === 'object' && !Array.isArray(S.scalePicks) ? S.scalePicks : {};
     S.scalePicks = {};
@@ -121,8 +123,18 @@
     M.an = E.analyze(M.song, S.transpose, { domRule: S.domRule, picks: S.scalePicks[M.song.id] });
     const nb = M.an.bars.length;
     M.total = nb * M.an.ticksPerBar;
-    M.backing = nb ? E.buildBacking(M.an, { from: 0, to: nb - 1 }) : new Map();
+    buildBacking();
     setRange();
+  }
+  // The backing rhythm: the one chosen, or the one the tune is usually played with.
+  const STYLE_NAMES = { swing: 'Swing', bossa: 'Bossa nova', ballad: 'Ballad' };
+  const tuneStyle = () => (M.song && M.song.style) || 'swing';
+  const styleNow = () => (S.style === 'auto' ? tuneStyle() : S.style);
+  function buildBacking() {
+    const nb = M.an.bars.length;
+    // the chords swing along unless the line itself is in even 8ths or 16ths
+    const swung = !((S.subdiv === 'eighth' && !S.swing) || S.subdiv === 'sixteenth');
+    M.backing = nb ? E.buildBacking(M.an, { from: 0, to: nb - 1 }, { style: styleNow(), swung }) : new Map();
   }
   const loopStart = () => M.range.from * M.an.ticksPerBar;
   const loopEnd = () => (M.range.to + 1) * M.an.ticksPerBar;
@@ -720,7 +732,7 @@
 
   function describeLine(line) {
     const what = { arp: 'Arpeggios', triad: 'Triads', scale: 'Scales' }[S.material];
-    const rhythm = { whole: 'whole notes', half: 'half notes', quarter: 'quarter notes', eighth: '8ths', triplet: '8th triplets', sixteenth: '16ths' }[S.subdiv];
+    const rhythm = { whole: 'whole notes', half: 'half notes', quarter: 'quarter notes', eighth: S.swing ? 'swing 8ths' : '8ths', triplet: '8th triplets', sixteenth: '16ths' }[S.subdiv];
     const turns = { '2': 'up on one chord, down on the next', '-2': 'down on one chord, up on the next' }[String(S.dir)];
     const how = S.mode === 'connect'
       ? 'connected through the changes, ' + (turns || 'starting ' + (S.dir > 0 ? 'from the lowest note' : 'from the highest note'))
@@ -859,7 +871,8 @@
     document.querySelectorAll('.seg').forEach((seg) => {
       const key = seg.dataset.key;
       seg.querySelectorAll('button').forEach((b) => {
-        b.setAttribute('aria-checked', String(String(S[key]) === b.dataset.val));
+        const cur = key === 'subdiv' && S.swing && S.subdiv === 'eighth' ? 'swing' : String(S[key]);
+        b.setAttribute('aria-checked', String(cur === b.dataset.val));
         let off = false;
         if (key === 'startTone') off = S.mode === 'connect' || (S.material === 'triad' && b.dataset.val === '3');
         if (key === 'repeat') off = S.mode !== 'connect'; // a line that restarts on each chord is the same every time anyway
@@ -880,7 +893,9 @@
       harmonic: 'Dominant 7ths that resolve down a fifth take the harmonic minor of the chord they resolve to (Phrygian dominant). Tap a scale to change one chord.',
     }[S.domRule];
     $('tempo').value = S.tempo; $('tempo-num').value = S.tempo;
-    $('countin').checked = !!S.countIn; $('click24').checked = !!S.click24; $('swing').checked = !!S.swing;
+    $('countin').checked = !!S.countIn; $('click24').checked = !!S.click24;
+    $('style').value = S.style;
+    $('style').options[0].textContent = "The tune's own · " + STYLE_NAMES[tuneStyle()] + (M.an && M.an.beatsPerBar === 3 && tuneStyle() !== 'ballad' ? ' waltz' : '');
     $('tab-full').checked = !!S.tabFull;
     $('trainer-on').checked = S.trainer.on;
     $('trainer-from').value = S.trainer.from; $('trainer-to').value = S.trainer.to; $('trainer-step').value = S.trainer.step;
@@ -895,7 +910,7 @@
   }
 
   function soundSummary() {
-    $('sound-sum').textContent = [S.countIn ? 'Count-in' : 'No count-in', S.click24 ? 'Click on 2 and 4' : '', S.swing ? 'Swing' : '']
+    $('sound-sum').textContent = [STYLE_NAMES[styleNow()] + (M.an && M.an.beatsPerBar === 3 && styleNow() !== 'ballad' ? ' waltz' : ''), S.countIn ? 'Count-in' : 'No count-in', S.click24 ? 'Click on 2 and 4' : '']
       .filter(Boolean).join(' · ');
   }
 
@@ -934,6 +949,7 @@
       fillKeySelect();
       renderChart();
     }
+    if (!full) buildBacking(); // the rhythm of the line decides how the chords swing
     P.lines.clear(); P.base = P.chorus; P.queue.length = 0;
     if (P.tick >= M.total) P.tick = M.total ? loopStart() : 0;
     if (T.on) { T.scorer.clear(); T.loop = null; }
@@ -950,7 +966,7 @@
 
   /* ---------- exercises: save, load, share ---------- */
 
-  const EX_FIELDS = ['transpose', 'tempo', 'swing', 'click24', 'countIn', 'material', 'mode', 'startTone', 'dir', 'subdiv', 'pos', 'span', 'repeat', 'approach', 'domRule'];
+  const EX_FIELDS = ['transpose', 'tempo', 'swing', 'click24', 'countIn', 'material', 'mode', 'startTone', 'dir', 'subdiv', 'pos', 'span', 'repeat', 'approach', 'domRule', 'style'];
   const newExId = () => 'ex_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const num = (v, lo, hi, d) => (Number.isFinite(+v) ? clamp(Math.round(+v), lo, hi) : d);
   const oneOf = (v, list, d) => (list.includes(v) ? v : d);
@@ -984,6 +1000,8 @@
     ex.repeat = oneOf(r.repeat, ['continue', 'same'], 'continue');
     ex.span = oneOf(+r.span, [4, 5, 6], 5);
     ex.approach = oneOf(r.approach, ['none', 'below', 'enclosure'], 'none');
+    ex.style = oneOf(r.style, ['auto', 'swing', 'bossa', 'ballad'], 'auto');
+    ex.swing = ex.swing && ex.subdiv === 'eighth';
     ex.domRule = oneOf(r.domRule, ['chart', 'melodic', 'harmonic'], 'chart');
     ex.scales = cleanPicks(r.scales);
     const lp = r.loop;
@@ -1356,7 +1374,7 @@
 
   /* ---------- pattern templates: the pattern settings, for any tune ---------- */
 
-  const TPL_FIELDS = ['material', 'mode', 'startTone', 'dir', 'subdiv', 'approach', 'domRule'];
+  const TPL_FIELDS = ['material', 'mode', 'startTone', 'dir', 'subdiv', 'swing', 'approach', 'domRule'];
   const STARTERS = [
     { id: 'tp_s1', name: 'Arpeggios up from the root, 8ths', material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth' },
     { id: 'tp_s2', name: 'Arpeggios up from the 3rd, 8ths', material: 'arp', mode: 'restart', startTone: 1, dir: 1, subdiv: 'eighth' },
@@ -1370,7 +1388,8 @@
     { id: 'tp_s10', name: 'Arpeggios with a half step below each note, 8ths', material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth', approach: 'below' },
     { id: 'tp_s11', name: 'Arpeggios with enclosures, triplets', material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'triplet', approach: 'enclosure' },
     { id: 'tp_s12', name: 'Connected scales, altered and Lydian dominant on 7ths, 8ths', material: 'scale', mode: 'connect', startTone: 0, dir: 1, subdiv: 'eighth', domRule: 'melodic' },
-  ].map((t) => Object.assign({ approach: 'none', domRule: 'chart' }, t));
+    { id: 'tp_s13', name: 'Connected arpeggios, swing 8ths', material: 'arp', mode: 'connect', startTone: 0, dir: 1, subdiv: 'eighth', swing: true },
+  ].map((t) => Object.assign({ approach: 'none', domRule: 'chart', swing: false }, t));
 
   function normalizeTpl(r) {
     if (!r || typeof r !== 'object') return null;
@@ -1386,6 +1405,7 @@
       subdiv: oneOf(r.subdiv, ['whole', 'half', 'quarter', 'eighth', 'triplet', 'sixteenth'], 'eighth'),
       approach: oneOf(r.approach, ['none', 'below', 'enclosure'], 'none'),
       domRule: oneOf(r.domRule, ['chart', 'melodic', 'harmonic'], 'chart'),
+      swing: !!r.swing && r.subdiv === 'eighth',
     };
   }
 
@@ -1547,7 +1567,8 @@
         trainerStatus(); saveState();
       });
     });
-    [['countin', 'countIn'], ['click24', 'click24'], ['swing', 'swing']].forEach(([id, key]) => {
+    $('style').addEventListener('change', (e) => { S.style = e.target.value; buildBacking(); syncControls(); saveState(); });
+    [['countin', 'countIn'], ['click24', 'click24']].forEach(([id, key]) => {
       $(id).addEventListener('change', (e) => { S[key] = e.target.checked; soundSummary(); saveState(); });
     });
     ['click', 'chords', 'bass', 'line'].forEach((k) => {
@@ -1560,6 +1581,7 @@
         if (!b || b.disabled) return;
         const key = seg.dataset.key;
         S[key] = seg.dataset.num ? Number(b.dataset.val) : b.dataset.val;
+        if (key === 'subdiv') { S.swing = S.subdiv === 'swing'; if (S.swing) S.subdiv = 'eighth'; }
         if (key === 'repeat') { dropFutureLines(); syncControls(); describeLine(V.line || getLine(V.chorus)); saveState(); return; }
         if (key === 'domRule') { rescale(); return; }
         if (key === 'labels') { syncControls(); if (V.bar >= 0 && M.total) drawDots(M.an.bars[V.bar].chords[Math.max(0, V.ci)]); saveState(); return; }

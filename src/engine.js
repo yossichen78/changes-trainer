@@ -609,25 +609,62 @@
 
   const lowestAtOrAbove = (pc, floor) => floor + mod(pc - floor, 12);
 
-  function buildBacking(an, range) {
+  /*
+   * opts.style: 'ballad' (default: one long chord, bass on the root and the fifth)
+   *             'swing'  (walking bass in quarter notes, chords on 1 and the "and" of 2)
+   *             'bossa'  (bass on root and fifth with pick-ups, chords in a 3-3-2 pattern, straight 8ths)
+   * A tune in 3 is played as a waltz for swing and bossa: bass on 1, chords on 2 and 3.
+   * opts.swung: the "and" of a beat falls on the last triplet (swing style only).
+   */
+  function buildBacking(an, range, opts) {
+    const style = (opts && opts.style) || 'ballad';
+    const and = opts && opts.swung ? 8 : 6;
     const events = new Map(); // tick -> [{type, ...}]
     const add = (tick, ev) => { if (!events.has(tick)) events.set(tick, []); events.get(tick).push(ev); };
+    const list = [];
     for (let b = range.from; b <= range.to; b++) {
-      const base = (b - range.from) * an.ticksPerBar;
-      for (const ch of an.bars[b].chords) {
-        const has5 = !ch.scale || ch.scale.ivs.includes(ch.fifth); // altered and whole tone have no natural 5th
-        const tones = (ch.arp.length >= 4 ? ch.arp.slice(1) : ch.arp).filter((iv) => has5 || iv !== ch.fifth);
-        const pitches = tones.map((iv) => lowestAtOrAbove(mod(ch.rootPc + iv, 12), 52)).sort((a, c) => a - c);
-        add(base + ch.startTick, { type: 'chord', pitches, dur: ch.durTicks });
-        const bassPc = ch.bassPc != null ? ch.bassPc : ch.rootPc;
-        const bass = lowestAtOrAbove(bassPc, 33); // A1 and up, so it survives laptop speakers
-        if (ch.durTicks >= 4 * TPB) {
-          add(base + ch.startTick, { type: 'bass', pitch: bass, dur: 2 * TPB });
-          const fifth = ch.bassPc != null || !has5 ? bass : (bass + ch.fifth <= 47 ? bass + ch.fifth : bass + ch.fifth - 12);
-          add(base + ch.startTick + 2 * TPB, { type: 'bass', pitch: fifth, dur: 2 * TPB });
-        } else add(base + ch.startTick, { type: 'bass', pitch: bass, dur: ch.durTicks });
-      }
+      for (const ch of an.bars[b].chords) list.push({ ch, t0: (b - range.from) * an.ticksPerBar + ch.startTick });
     }
+    const bassOf = (ch) => lowestAtOrAbove(ch.bassPc != null ? ch.bassPc : ch.rootPc, 33); // A1 and up, so it survives laptop speakers
+    list.forEach(({ ch, t0 }, i) => {
+      const has5 = !ch.scale || ch.scale.ivs.includes(ch.fifth); // altered and whole tone have no natural 5th
+      const tones = (ch.arp.length >= 4 ? ch.arp.slice(1) : ch.arp).filter((iv) => has5 || iv !== ch.fifth);
+      const pitches = tones.map((iv) => lowestAtOrAbove(mod(ch.rootPc + iv, 12), 52)).sort((a, c) => a - c);
+      const chord = (tick, dur) => add(tick, { type: 'chord', pitches, dur });
+      const low = (tick, pitch, dur) => add(tick, { type: 'bass', pitch, dur });
+      const bass = bassOf(ch);
+      const fifth = ch.bassPc != null || !has5 ? bass : (bass + ch.fifth <= 47 ? bass + ch.fifth : bass + ch.fifth - 12);
+      const beats = Math.floor(ch.durTicks / TPB);
+
+      if (style !== 'ballad' && an.beatsPerBar === 3) { // waltz
+        low(t0, bass, ch.durTicks);
+        if (beats < 2) chord(t0, ch.durTicks);
+        for (let k = 1; k < beats; k++) chord(t0 + k * TPB, TPB - 2);
+      } else if (style === 'swing' && beats >= 1) {
+        const above = (iv) => lowestAtOrAbove(mod(ch.rootPc + iv, 12), bass + 1);
+        const mid = [above(ch.third != null ? ch.third : 5), above(has5 ? ch.fifth : (ch.seventh != null ? ch.seventh : 10))];
+        const nextBass = bassOf(list[(i + 1) % list.length].ch);
+        let prev = bass;
+        for (let k = 0; k < beats; k++) {
+          let p;
+          if (k === 0) p = bass;
+          else if (k === beats - 1) p = nextBass === bass ? fifth : (prev <= nextBass ? nextBass - 1 : nextBass + 1); // lead into the next root by a half step
+          else p = mid[(k - 1) % 2];
+          low(t0 + k * TPB, p, TPB);
+          prev = p;
+        }
+        chord(t0, TPB + 3);
+        if (beats >= 2) chord(t0 + TPB + and, TPB - 2);
+      } else if (style === 'bossa' && beats >= 2) {
+        low(t0, bass, 18); low(t0 + 18, fifth, 6);
+        chord(t0, 15); chord(t0 + 18, beats >= 4 ? 15 : 6);
+        if (beats >= 4) { low(t0 + 24, fifth, 18); low(t0 + 42, bass, 6); chord(t0 + 36, 10); }
+      } else {
+        chord(t0, ch.durTicks);
+        if (ch.durTicks >= 4 * TPB) { low(t0, bass, 2 * TPB); low(t0 + 2 * TPB, fifth, 2 * TPB); }
+        else low(t0, bass, ch.durTicks);
+      }
+    });
     return events;
   }
 
@@ -920,12 +957,45 @@
       'Bb6 G7 | Cm7 F7 | Dm7 G7 | Cm7 F7 | Fm7 Bb7 | Ebmaj7 Edim7 | Cm7 F7 | Bb6\n' +
       'D7 | % | G7 | % | C7 | % | F7 | %\n' +
       'Bb6 G7 | Cm7 F7 | Dm7 G7 | Cm7 F7 | Fm7 Bb7 | Ebmaj7 Edim7 | Cm7 F7 | Bb6' },
+    { id: 'jazz-blues-f', title: 'Jazz Blues in F (12 bars)', key: 'F', beatsPerBar: 4, chart:
+      'F7 | Bb7 | F7 | Cm7 F7\n' +
+      'Bb7 | Bdim7 | F7 | Am7 D7\n' +
+      'Gm7 | C7 | F7 D7 | Gm7 C7' },
+    { id: 'd-natural-blues', title: 'D Natural Blues', key: 'D', beatsPerBar: 4, chart:
+      'D7 | G7 | D7 | Am7 D7\n' +
+      'G7 | G#dim7 | D7 | F#m7 B7\n' +
+      'Em7 | A7 | D7 B7 | Em7 A7' },
+    { id: 'west-coast-blues', title: 'West Coast Blues', key: 'Bb', beatsPerBar: 3, chart:
+      'Bb7 | % | Ab7 | % | Bb7 | % | Bm7 | E7\n' +
+      'Eb7 | % | Ebm7 | Ab7 | Dm7 | G7 | Dbm7 | Gb7\n' +
+      'Cm7 | % | F7 | % | Bb7 | Db7 | Gbmaj7 | B7' },
+    { id: 'donna-lee', title: 'Donna Lee', key: 'Ab', beatsPerBar: 4, chart:
+      'Abmaj7 | F7 | Bb7 | % | Bbm7 | Eb7 | Abmaj7 | Ebm7 Ab7\n' +
+      'Dbmaj7 | Dbm7 | Abmaj7 | F7 | Bb7 | % | Bbm7 | Eb7\n' +
+      'Abmaj7 | F7 | Bb7 | % | Gm7b5 | C7 | Fm7 | C7\n' +
+      'Fm7 | C7 | Fm7 | Bdim7 | Cm7 Bdim7 | Bbm7 Eb7 | Abmaj7 | Bbm7 Eb7' },
+    { id: 'someday-my-prince', title: 'Someday My Prince Will Come', key: 'Bb', beatsPerBar: 3, chart:
+      'Bbmaj7 | D7#5 | Ebmaj7 | G7#5 | Cm7 | G7#5 | C7 | F7\n' +
+      'Dm7 | Dbdim7 | Cm7 | F7 | Dm7 | Dbdim7 | Cm7 | F7\n' +
+      'Bbmaj7 | D7#5 | Ebmaj7 | G7#5 | Cm7 | G7#5 | C7 | F7\n' +
+      'Fm7 | Bb7 | Ebmaj7 | Edim7 | Bbmaj7/F | F7 | Bbmaj7 | F7' },
+    { id: 'in-a-sentimental-mood', title: 'In a Sentimental Mood', key: 'F', beatsPerBar: 4, chart:
+      'Dm Dmmaj7 | Dm7 Dm6 | Gm Gmmaj7 | Gm7 A7 | Dm | D7 | Gm7 Gb7 | Fmaj7 A7\n' +
+      'Dm Dmmaj7 | Dm7 Dm6 | Gm Gmmaj7 | Gm7 A7 | Dm | D7 | Gm7 Gb7 | Fmaj7 Ab7\n' +
+      'Dbmaj7 Bbm7 | Ebm7 Ab7 | Dbmaj7 Bbm7 | Ebm7 Ab7 | Dbmaj7 Bbm7 | Ebm7 Ab7 | Gm7 | C7\n' +
+      'Dm Dmmaj7 | Dm7 Dm6 | Gm Gmmaj7 | Gm7 A7 | Dm | D7 | Gm7 Gb7 | Fmaj7 A7' },
     { id: 'what-is-this-thing', title: 'What Is This Thing Called Love', key: 'C', beatsPerBar: 4, chart:
       'Gm7b5 | C7b9 | Fm7 | % | Dm7b5 | G7b9 | Cmaj7 | %\n' +
       'Gm7b5 | C7b9 | Fm7 | % | Dm7b5 | G7b9 | Cmaj7 | %\n' +
       'Cm7 | F7 | Bbmaj7 | % | Ab7 | % | Dm7b5 | G7b9\n' +
       'Gm7b5 | C7b9 | Fm7 | % | Dm7b5 | G7b9 | Cmaj7 | %' },
   ];
+  // The backing rhythm each tune is usually played with. Everything else swings.
+  const SONG_STYLE = {
+    'blue-bossa': 'bossa', 'girl-from-ipanema': 'bossa', 'black-orpheus': 'bossa', 'st-thomas': 'bossa',
+    misty: 'ballad', 'my-funny-valentine': 'ballad', 'in-a-sentimental-mood': 'ballad',
+  };
+  SONGS.forEach((song) => { song.style = SONG_STYLE[song.id] || 'swing'; });
 
   const api = {
     TPB, TUNING, SUBDIV, SCALES, DEGREE_LABELS, SONGS, mod,
