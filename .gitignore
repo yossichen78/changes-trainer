@@ -1,0 +1,6 @@
+dist/
+changes-trainer.html
+shot-*.png
+__pycache__/
+*.pyc
+.DS_Store

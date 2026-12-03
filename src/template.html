@@ -1,0 +1,754 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changes Trainer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  /* Layout: a practice desk. Controls on cool chart paper, one dark "stage" slab holding the
+     current chord and the fretboard, then the lead sheet and the tab line underneath. */
+  --paper: #ECEFF5;
+  --surface: #FAFBFD;
+  --ink: #121C36;
+  --muted: #56647F;
+  --rule: #C9D1E0;
+  --root: #DD4426;        /* root notes, play button */
+  --on-root: #FFFFFF;
+  --hit: #F4B000;         /* the note sounding now */
+  --on-hit: #1D1500;
+  --good: #18864A;        /* a note played right */
+  --on-good: #FFFFFF;
+  --stage: #131E3A;
+  --stage-ink: #F1F4FA;
+  --stage-rule: #3A4870;
+  --font-display: 'Bricolage Grotesque', 'Arial Narrow', 'Helvetica Neue', system-ui, sans-serif;
+  --font-body: 'Instrument Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --paper: #0C1120; --surface: #141B2E; --ink: #E8ECF6; --muted: #8D9AB6; --rule: #2A3450;
+    --root: #FF6846; --on-root: #1E0A04; --hit: #FFC533; --on-hit: #1D1500; --good: #45C987; --on-good: #06210F;
+    --stage: #18223F; --stage-ink: #EEF2FA; --stage-rule: #3B4A75;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --paper: #0C1120; --surface: #141B2E; --ink: #E8ECF6; --muted: #8D9AB6; --rule: #2A3450;
+  --root: #FF6846; --on-root: #1E0A04; --hit: #FFC533; --on-hit: #1D1500; --good: #45C987; --on-good: #06210F;
+  --stage: #18223F; --stage-ink: #EEF2FA; --stage-rule: #3B4A75;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--paper); color: var(--ink);
+  font-family: var(--font-body); font-size: 15px; line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 1120px; margin: 0 auto; padding: 22px 20px 56px; display: flex; flex-direction: column; gap: 14px; }
+
+/* ---- header ---- */
+.top { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-end; justify-content: space-between; }
+h1 {
+  font-family: var(--font-display); font-stretch: 78%; font-weight: 800;
+  font-size: 36px; line-height: 1; letter-spacing: -0.01em; margin: 0; text-wrap: balance;
+}
+.brand p { margin: 6px 0 0; color: var(--muted); max-width: 48ch; }
+.songbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field > span, .ctl-label, .mini-label {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted);
+}
+select, input[type="text"], input[type="number"], textarea {
+  font: inherit; color: var(--ink); background: var(--surface);
+  border: 1.5px solid var(--rule); border-radius: 8px; padding: 8px 10px;
+}
+select { padding-right: 28px; max-width: 100%; }
+#song { min-width: 210px; font-weight: 600; }
+textarea { width: 100%; font-family: var(--font-mono); font-size: 13.5px; line-height: 1.7; resize: vertical; }
+:focus-visible { outline: 2.5px solid var(--hit); outline-offset: 2px; }
+
+.btn {
+  font: inherit; font-weight: 600; cursor: pointer; border-radius: 8px; padding: 8px 14px;
+  border: 1.5px solid var(--ink); background: var(--ink); color: var(--paper);
+}
+.btn.ghost { background: transparent; color: var(--ink); }
+.btn.danger { border-color: var(--root); color: var(--root); }
+.btn.small { padding: 4px 10px; font-size: 13px; }
+
+.panel { background: var(--surface); border: 1px solid var(--rule); border-radius: 12px; padding: 14px 16px; }
+.panel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-bottom: 10px; }
+h2 { font-family: var(--font-display); font-stretch: 80%; font-weight: 700; font-size: 20px; margin: 0; }
+.meta { color: var(--muted); font-size: 13px; }
+.hint { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.spacer { flex: 1; }
+code { font-family: var(--font-mono); font-size: 0.92em; background: var(--paper); padding: 1px 5px; border-radius: 4px; }
+
+/* ---- editor ---- */
+.editor[hidden] { display: none; }
+.ed-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+.ed-grid .field { flex: 1 1 120px; }
+.ed-grid .field.wide { flex: 3 1 240px; }
+.ed-grid input, .ed-grid select { width: 100%; }
+.ed-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.msg { margin: 8px 0 0; font-size: 13.5px; font-weight: 600; min-height: 1.2em; }
+.msg.bad { color: var(--root); }
+
+/* ---- exercises ---- */
+.exercises { display: flex; flex-direction: column; gap: 10px; }
+.ex-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; }
+.ex-row h2 { align-self: center; margin-right: 4px; }
+.ex-row .grow { flex: 1 1 200px; min-width: 0; }
+.ex-row .grow select, .ex-row .grow input { width: 100%; }
+#ex-code { font-family: var(--font-mono); font-size: 13px; }
+.exercises .msg, .exercises .hint { margin: 0; }
+.exercises .msg:empty { display: none; }
+
+/* ---- transport ---- */
+.transport { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 26px; }
+.play {
+  display: inline-flex; align-items: center; gap: 12px; cursor: pointer;
+  font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 22px;
+  background: var(--root); color: var(--on-root); border: 0; border-radius: 999px;
+  padding: 12px 26px 12px 22px; min-width: 132px;
+}
+.play-icon { width: 0; height: 0; border-style: solid; border-width: 9px 0 9px 15px; border-color: transparent transparent transparent currentColor; }
+.play.on .play-icon { width: 15px; height: 15px; border: 0; background: currentColor; border-radius: 2px; }
+.tempo { display: flex; align-items: center; gap: 10px; flex: 1 1 280px; min-width: 240px; }
+.tempo input[type="range"] { flex: 1; min-width: 90px; }
+.tempo input[type="number"] {
+  width: 76px; font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 22px;
+  padding: 3px 8px; text-align: center; font-variant-numeric: tabular-nums;
+}
+input[type="range"] { accent-color: var(--root); }
+.toggles { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.check { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; cursor: pointer; white-space: nowrap; }
+.check input { width: 16px; height: 16px; accent-color: var(--ink); margin: 0; }
+.mixer { display: grid; grid-template-columns: repeat(4, minmax(64px, 1fr)); gap: 4px 12px; flex: 1 1 320px; }
+.mixer label { display: flex; flex-direction: column; gap: 2px; }
+.mixer input { width: 100%; }
+
+.trainer { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; border-top: 1px solid var(--rule); padding-top: 12px; }
+.tr-field { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; white-space: nowrap; }
+.tr-field input { width: 68px; padding: 4px 6px; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+.trainer.off .tr-field { opacity: 0.5; }
+.trainer #trainer-status { font-weight: 600; color: var(--ink); }
+
+/* ---- practice controls ---- */
+.practice { display: flex; flex-wrap: wrap; gap: 14px 22px; }
+.ctl { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.seg { display: inline-flex; flex-wrap: wrap; border: 1.5px solid var(--ink); border-radius: 9px; overflow: hidden; background: var(--surface); }
+.seg button {
+  font: inherit; font-weight: 600; font-size: 13.5px; padding: 7px 11px; cursor: pointer;
+  border: 0; border-right: 1px solid var(--rule); background: transparent; color: var(--ink);
+}
+.seg button:last-child { border-right: 0; }
+.seg button[aria-checked="true"] { background: var(--ink); color: var(--paper); }
+.seg button:disabled { opacity: 0.35; cursor: not-allowed; }
+.stepper { display: inline-flex; align-items: center; border: 1.5px solid var(--ink); border-radius: 9px; overflow: hidden; background: var(--surface); }
+.stepper button { font: inherit; font-weight: 700; font-size: 17px; width: 36px; height: 33px; border: 0; background: transparent; color: var(--ink); cursor: pointer; }
+.stepper output { min-width: 122px; text-align: center; font-weight: 700; font-size: 13.5px; padding: 0 6px; border-left: 1px solid var(--rule); border-right: 1px solid var(--rule); line-height: 33px; font-variant-numeric: tabular-nums; }
+
+/* ---- stage: current chord + fretboard ---- */
+.stage {
+  background: var(--stage); color: var(--stage-ink); border-radius: 14px; padding: 18px 20px;
+  display: grid; grid-template-columns: minmax(190px, 250px) minmax(0, 1fr); gap: 10px 22px; align-items: center;
+}
+.now { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.now-label { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; opacity: 0.72; }
+.beat { width: 9px; height: 9px; border-radius: 50%; background: var(--hit); opacity: 0.25; flex: none; }
+.now-chord {
+  font-family: var(--font-display); font-stretch: 76%; font-weight: 800; line-height: 0.95;
+  font-size: clamp(54px, 8vw, 88px); letter-spacing: -0.02em; overflow-wrap: anywhere;
+}
+.now-chord .q { font-size: 0.56em; font-weight: 700; letter-spacing: 0; margin-left: 0.04em; }
+.now-chord .b { font-size: 0.5em; font-weight: 600; opacity: 0.8; }
+.now-scale { font-size: 15px; font-weight: 600; }
+.now-notes { font-family: var(--font-mono); font-size: 13.5px; opacity: 0.85; }
+.now-next { font-size: 13px; opacity: 0.72; }
+.now-next b { font-family: var(--font-display); font-stretch: 80%; font-size: 17px; font-weight: 700; opacity: 1; margin-left: 4px; }
+.fb-wrap { min-width: 0; }
+#fb { display: block; width: 100%; height: auto; }
+#fb text { font-family: var(--font-body); }
+.fb-string { stroke: var(--stage-ink); opacity: 0.55; }
+.fb-fret { stroke: var(--stage-rule); stroke-width: 2; }
+.fb-nut { stroke: var(--stage-ink); stroke-width: 6; stroke-linecap: round; }
+.fb-window { fill: var(--stage-ink); opacity: 0.07; }
+.fb-inlay { fill: var(--stage-rule); }
+.fb-num { fill: var(--stage-ink); opacity: 0.5; font-size: 12px; font-weight: 600; text-anchor: middle; font-variant-numeric: tabular-nums; }
+.fb-num.in { opacity: 1; font-weight: 700; }
+.fb-sname { fill: var(--stage-ink); opacity: 0.5; font-size: 11px; font-weight: 600; text-anchor: middle; }
+.dot circle { stroke-width: 2; }
+.dot text { font-size: 11.5px; font-weight: 700; text-anchor: middle; dominant-baseline: central; }
+.dot.root circle { fill: var(--root); stroke: var(--root); }
+.dot.root text { fill: var(--on-root); }
+.dot.tone circle { fill: var(--stage-ink); stroke: var(--stage-ink); }
+.dot.tone text { fill: var(--stage); }
+.dot.scale circle { fill: var(--stage); stroke: var(--stage-ink); stroke-opacity: 0.6; }
+.dot.scale text { fill: var(--stage-ink); }
+.fb-cur { fill: none; stroke: var(--hit); stroke-width: 4.5; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; opacity: 0.8; margin-top: 2px; grid-column: 1 / -1; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 11px; height: 11px; border-radius: 50%; display: inline-block; border: 2px solid var(--stage-ink); }
+.legend .l-root { background: var(--root); border-color: var(--root); }
+.legend .l-tone { background: var(--stage-ink); }
+.legend .l-scale { background: transparent; opacity: 0.7; }
+.legend .l-cur { border-color: var(--hit); border-width: 3px; }
+
+/* ---- chart ---- */
+.chart { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 2px solid var(--ink); border-left: 2px solid var(--ink); }
+.bar {
+  position: relative; display: flex; align-items: center; min-height: 52px; padding: 12px 8px 6px 10px;
+  font: inherit; color: var(--ink); text-align: left; cursor: pointer;
+  background: var(--surface); border: 0; border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink); border-radius: 0;
+}
+.bar .num { position: absolute; top: 2px; left: 5px; font-size: 10px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bar .chs { display: flex; width: 100%; gap: 6px; min-width: 0; }
+.bar .ch { min-width: 0; }
+.chord { font-family: var(--font-display); font-stretch: 80%; font-weight: 700; font-size: 21px; white-space: nowrap; letter-spacing: -0.01em; }
+.chord .q { font-size: 0.72em; font-weight: 600; letter-spacing: 0; }
+.chord .b { font-size: 0.68em; font-weight: 600; color: var(--muted); }
+.bar.out { color: var(--muted); background: var(--paper); }
+.bar.out .chord { font-weight: 500; }
+.bar.cur { background: var(--hit); color: var(--on-hit); }
+.bar.cur .num, .bar.cur .chord .b { color: var(--on-hit); }
+
+/* ---- tab line ---- */
+.tab { position: relative; max-height: 292px; overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; }
+.tab.full { max-height: none; }
+.tab svg { display: block; }
+.t-line { stroke: var(--rule); stroke-width: 1; }
+.t-bar { stroke: var(--ink); stroke-width: 1.5; }
+.t-chord { font-family: var(--font-display); font-stretch: 80%; font-weight: 700; font-size: 16px; fill: var(--ink); }
+.t-chord .q { font-size: 12px; font-weight: 600; }
+.t-num { font-family: var(--font-body); font-size: 10px; font-weight: 600; fill: var(--muted); }
+.n rect { fill: var(--surface); }
+.n text { font-family: var(--font-mono); font-size: 12.5px; font-weight: 700; fill: var(--ink); text-anchor: middle; dominant-baseline: central; }
+.n.rt text { fill: var(--root); }
+.n.on rect { fill: var(--hit); }
+.n.on text { fill: var(--on-hit); }
+.empty { color: var(--muted); padding: 18px 4px; }
+.keys { color: var(--muted); font-size: 13px; margin: 0; }
+kbd { font-family: var(--font-mono); font-size: 12px; border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; background: var(--surface); color: var(--ink); }
+
+@media (max-width: 760px) {
+  .stage { grid-template-columns: 1fr; padding: 16px 14px; }
+  .now { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
+  .now-label { flex-basis: 100%; }
+  .now-chord { font-size: 56px; }
+  h1 { font-size: 30px; }
+}
+@media (max-width: 520px) {
+  .wrap { padding: 16px 16px 40px; }
+  .chart { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mixer { grid-template-columns: repeat(2, 1fr); }
+  .songbar, .songbar .field, #song { width: 100%; }
+  .stepper output { min-width: 108px; }
+}
+
+/* ---- layout pass: folds, pattern, tidier header ---- */
+.top { align-items: baseline; justify-content: flex-start; gap: 4px 18px; }
+h1 { font-size: 28px; }
+.tagline { margin: 0; color: var(--muted); font-size: 14px; }
+.panel.fold { padding: 11px 16px; }
+details.fold > summary { list-style: none; cursor: pointer; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; user-select: none; -webkit-user-select: none; border-radius: 6px; }
+details.fold > summary::-webkit-details-marker { display: none; }
+.chev { width: 8px; height: 8px; flex: none; align-self: center; margin: 0 3px 2px 2px; border-right: 2px solid var(--ink); border-bottom: 2px solid var(--ink); transform: rotate(-45deg); transition: transform 0.15s; }
+details[open] > summary .chev { transform: rotate(45deg); }
+.fold-label { font-size: 11px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted); }
+.fold-main { font-family: var(--font-display); font-stretch: 80%; font-weight: 700; font-size: 20px; line-height: 1.2; }
+.fold-main:empty { display: none; }
+.fold-hint { font-size: 13px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+details[open] > summary .fold-hint { visibility: hidden; }
+.fold-body { margin-top: 11px; padding-top: 12px; border-top: 1px solid var(--rule); display: flex; flex-direction: column; gap: 10px; }
+.editor { border-top: 1px solid var(--rule); padding-top: 12px; }
+.transport { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0; }
+.transport-main { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 26px; }
+.fold.sub { border-top: 1px solid var(--rule); margin-top: 12px; padding-top: 10px; }
+.fold.sub + .fold.sub { margin-top: 10px; }
+.fold.sub .fold-body { border-top: 0; margin-top: 10px; padding-top: 0; padding-left: 21px; }
+.fold-body.trainer { flex: none; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.fold-body.sound-body { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 12px 30px; }
+.pattern .panel-head { align-items: center; margin-bottom: 14px; }
+#tpl-select { min-width: 250px; max-width: 100%; font-weight: 600; padding-top: 6px; padding-bottom: 6px; }
+.tpl-new { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.tpl-new[hidden] { display: none; }
+.tpl-new input { flex: 1 1 260px; min-width: 0; padding: 5px 10px; }
+.practice.neck { border-top: 1px solid var(--rule); margin-top: 14px; padding-top: 12px; align-items: flex-end; }
+.neck-note { flex: 1 1 260px; margin: 0 0 4px; }
+.legend { align-items: center; opacity: 1; }
+.legend > span { opacity: 0.8; }
+.stage .seg { border-color: var(--stage-rule); background: transparent; border-width: 1px; }
+.stage .seg button { color: var(--stage-ink); border-right-color: var(--stage-rule); font-size: 12px; padding: 4px 9px; }
+.stage .seg button[aria-checked="true"] { background: var(--stage-ink); color: var(--stage); }
+@media (max-width: 760px) {
+  .fold-hint, .tagline { display: none; }
+  .fold.sub .fold-body { padding-left: 0; }
+}
+@media (max-width: 520px) { #tpl-select { width: 100%; } }
+
+/* ---- transport buttons ---- */
+.tp { display: inline-flex; align-items: center; gap: 8px; }
+.tp-btn { width: 42px; height: 42px; flex: none; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border: 1.5px solid var(--ink); border-radius: 50%; background: transparent; color: var(--ink); padding: 0; }
+.tp-btn svg { width: 18px; height: 18px; fill: currentColor; }
+.tp-btn:disabled { opacity: 0.3; cursor: default; }
+.play { min-width: 138px; justify-content: center; }
+.play.on .play-icon { width: 15px; height: 17px; background: none; border: 0; border-left: 5px solid currentColor; border-right: 5px solid currentColor; border-radius: 1px; }
+.ctl-inline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+@media (max-width: 520px) { .tp { width: 100%; justify-content: space-between; } }
+
+/* ---- test mode ---- */
+.fold-body.test-body { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.test-body .hint { flex: 1 1 100%; margin: 0; }
+.fold-body .check { white-space: normal; }
+.test-body .hint.bad { color: var(--root); font-weight: 600; }
+.mic { display: inline-flex; align-items: center; gap: 8px; }
+.mic-bar { width: 90px; height: 8px; border-radius: 4px; background: var(--rule); overflow: hidden; }
+.mic-bar i { display: block; height: 100%; width: 0; background: var(--good); }
+.mic-note { font-family: var(--font-mono); font-weight: 700; min-width: 3.5ch; }
+.score { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; padding: 10px 14px; margin-bottom: 10px; border: 1px solid var(--rule); border-radius: 10px; background: var(--paper); }
+.score[hidden] { display: none; }
+.score-pct { font-family: var(--font-display); font-stretch: 78%; font-weight: 800; font-size: 34px; line-height: 1; font-variant-numeric: tabular-nums; min-width: 3.2ch; }
+.score-detail { font-weight: 600; }
+.score-history { color: var(--muted); font-size: 13px; }
+.score-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-left: auto; font-size: 12px; color: var(--muted); }
+.k::before { content: ''; display: inline-block; box-sizing: border-box; width: 12px; height: 12px; border-radius: 4px; margin-right: 5px; vertical-align: -2px; }
+.k.ok::before { background: var(--good); }
+.k.off::before { border: 2px solid var(--good); }
+.k.bad::before { background: var(--root); }
+.n.ok rect { fill: var(--good); }
+.n.ok text { fill: var(--on-good); }
+.n.off rect { fill: var(--surface); stroke: var(--good); stroke-width: 2; }
+.n.off text { fill: var(--good); }
+.n.bad rect { fill: var(--root); }
+.n.bad text { fill: var(--on-root); }
+.n.on rect { fill: var(--hit); stroke: none; }
+.n.on text { fill: var(--on-hit); }
+
+/* ---- every section folds; the transport sits between the fretboard and the chart ---- */
+.fold-body.plain { display: block; }
+.fold-body.plain > .panel-head { margin-bottom: 12px; }
+.stagebox { background: var(--stage); color: var(--stage-ink); border-radius: 14px; padding: 11px 20px; }
+.stagebox > summary .chev { border-color: var(--stage-ink); }
+.stagebox .fold-label, .stagebox > summary .meta { color: var(--stage-ink); opacity: 0.72; }
+.stagebox[open] > summary .fold-main, .stagebox[open] > summary .meta { display: none; }
+#pattern-fold[open] > summary .meta { display: none; }
+.stagebox .stage { background: none; border-radius: 0; padding: 12px 0 6px; }
+#line-meta, #pattern-sum, #loop-info { min-width: 0; }
+@media (max-width: 760px) { .stagebox { padding: 11px 14px; } .stagebox .stage { padding: 10px 0 4px; } }
+
+/* ---- movable sections, foldable playback ---- */
+.grip { margin-left: auto; align-self: center; flex: none; display: inline-flex; padding: 5px 6px; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: grab; touch-action: none; }
+.grip svg { width: 12px; height: 18px; fill: currentColor; display: block; }
+.grip:hover { background: var(--paper); color: var(--ink); }
+.stagebox .grip { color: var(--stage-ink); opacity: 0.6; }
+.stagebox .grip:hover { background: var(--stage-rule); opacity: 1; }
+details.dragging { outline: 2px dashed var(--hit); outline-offset: 2px; opacity: 0.88; }
+details.dragging .grip { cursor: grabbing; }
+.fold-hint + .grip { margin-left: 8px; }
+.mini-play { align-self: center; flex: none; width: 30px; height: 30px; border: 0; border-radius: 50%; background: var(--root); color: var(--on-root); cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.mini-play .play-icon { border-width: 6px 0 6px 10px; margin-left: 2px; }
+.mini-play.on .play-icon { width: 10px; height: 11px; margin-left: 0; background: none; border: 0; border-left: 3.5px solid currentColor; border-right: 3.5px solid currentColor; border-radius: 1px; }
+#play-fold[open] .mini-play { display: none; }
+.fold-body.transport { display: flex; }
+.layout-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 0; }
+
+/* ================= layout pass: one clear order, touch-sized, phone and tablet ready ================= */
+html { -webkit-text-size-adjust: 100%; }
+button, summary, select, .check { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+.grip { touch-action: none; }
+
+/* section headers: one line, text trims before it wraps */
+details.fold > summary { flex-wrap: nowrap; align-items: center; gap: 10px; min-height: 30px; }
+details.fold > summary .fold-label, details.fold > summary .fold-hint, details.fold > summary .chev { flex: none; }
+details.fold > summary .meta, details.fold > summary .fold-main { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+details.fold > summary .meta { flex-shrink: 30; } /* the detail gives way before the name does */
+details.fold > summary .spacer { flex: 1 0 0; }
+
+/* segmented controls draw their own grid lines, so they stay tidy when they wrap */
+.seg { gap: 1px; background: var(--rule); }
+.seg button { flex: 1 1 auto; border-right: 0; background: var(--surface); }
+.seg button[aria-checked="true"] { background: var(--ink); color: var(--paper); }
+.seg button:disabled { opacity: 1; color: color-mix(in srgb, var(--ink) 34%, var(--surface)); }
+.seg button:disabled[aria-checked="true"] { background: color-mix(in srgb, var(--ink) 34%, var(--surface)); color: var(--surface); }
+
+/* fretboard tools: where on the neck, and what the dots say */
+.stage-tools { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 22px; border-top: 1px solid var(--stage-rule); padding-top: 12px; margin-top: 4px; }
+.stage .ctl-label { color: var(--stage-ink); opacity: 0.7; }
+.stage .seg { background: var(--stage-rule); border: 1px solid var(--stage-rule); }
+.stage .seg button { background: var(--stage); color: var(--stage-ink); font-size: 13px; padding: 7px 11px; }
+.stage .seg button[aria-checked="true"] { background: var(--stage-ink); color: var(--stage); }
+.stage .stepper { background: var(--stage); border: 1px solid var(--stage-rule); }
+.stage .stepper button, .stage .stepper output { color: var(--stage-ink); }
+.stage .stepper output { border-color: var(--stage-rule); }
+.legend { grid-column: 1 / -1; margin-top: 0; }
+
+/* dock */
+.dock { position: fixed; left: 50%; bottom: 0; transform: translateX(-50%); z-index: 20; width: min(100%, 780px); display: none; align-items: center; gap: 10px;
+  padding: 9px 14px calc(9px + env(safe-area-inset-bottom, 0px)); background: var(--stage); color: var(--stage-ink); border-radius: 18px 18px 0 0; box-shadow: 0 -8px 28px rgba(8, 12, 28, 0.32); }
+body.dock-on .dock { display: flex; }
+body.dock-on .wrap { padding-bottom: 104px; }
+.dock-btn, .dock-play { flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0; cursor: pointer; border-radius: 50%; }
+.dock-btn { width: 44px; height: 44px; border: 1px solid var(--stage-rule); background: transparent; color: var(--stage-ink); }
+.dock-btn svg { width: 18px; height: 18px; fill: currentColor; }
+.dock-play { width: 54px; height: 54px; border: 0; background: var(--root); color: var(--on-root); }
+.dock-play .play-icon { border-width: 10px 0 10px 16px; margin-left: 4px; }
+.dock-play.on .play-icon { width: 16px; height: 18px; margin-left: 0; background: none; border: 0; border-left: 5px solid currentColor; border-right: 5px solid currentColor; border-radius: 1px; }
+.dock-now { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; line-height: 1.15; padding-left: 4px; }
+.dock-chord { font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 23px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-sub { font-size: 12px; opacity: 0.75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dock-tempo { flex: none; display: inline-flex; align-items: center; border: 1px solid var(--stage-rule); border-radius: 999px; }
+.dock-tempo button { width: 42px; height: 42px; border: 0; background: none; color: var(--stage-ink); font: inherit; font-size: 21px; font-weight: 600; cursor: pointer; border-radius: 50%; }
+.dock-tempo output { min-width: 3.2ch; text-align: center; font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 19px; font-variant-numeric: tabular-nums; }
+
+/* touch screens: everything you tap is finger-sized, and typing does not zoom the page */
+@media (pointer: coarse) {
+  details.fold > summary { min-height: 44px; }
+  .panel.fold, .stagebox { padding-top: 4px; padding-bottom: 4px; }
+  .panel.fold[open], .stagebox[open] { padding-bottom: 14px; }
+  .fold.sub { margin-top: 6px; padding-top: 2px; }
+  .fold.sub + .fold.sub { margin-top: 2px; }
+  .fold.sub .fold-body { margin-top: 4px; padding-bottom: 8px; }
+  .seg button { min-height: 44px; padding: 10px 13px; font-size: 14px; }
+  .stage .seg button { min-height: 42px; padding: 9px 12px; }
+  .stepper button { width: 48px; height: 44px; }
+  .stepper output { line-height: 44px; }
+  .tp-btn { width: 48px; height: 48px; }
+  .play { min-height: 52px; }
+  .btn { min-height: 44px; padding: 10px 16px; }
+  .btn.small { min-height: 40px; padding: 8px 13px; }
+  select, input[type="text"], input[type="number"], textarea { font-size: 16px; min-height: 44px; }
+  .tempo input[type="number"] { font-size: 22px; }
+  .tr-field input { width: 78px; }
+  .check { min-height: 40px; }
+  .check input { width: 22px; height: 22px; }
+  .grip { padding: 12px 10px; margin-right: -6px; }
+  .mini-play { width: 40px; height: 40px; }
+  input[type="range"] { min-height: 36px; }
+  .keys { display: none; }
+}
+
+/* phones */
+@media (max-width: 520px) {
+  .wrap { padding: 12px 12px 40px; gap: 10px; }
+  h1 { font-size: 22px; }
+  .panel, .panel.fold { padding-left: 12px; padding-right: 12px; }
+  .stagebox { padding-left: 12px; padding-right: 12px; }
+  .chart { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .bar { min-height: 46px; padding: 13px 2px 5px 5px; }
+  .bar .num { top: 1px; left: 3px; font-size: 9px; }
+  .bar .chs { gap: 3px; }
+  .chord { font-size: 16px; }
+  .bar.multi .chord { font-size: 12.5px; }
+  .practice { gap: 12px; }
+  .practice .ctl { width: 100%; }
+  .practice .seg, .stage-tools .seg, .ctl-inline .seg { display: flex; width: 100%; }
+  .seg[data-key="dir"] button { flex: 1 1 40%; }
+  .seg[data-key="subdiv"] button { flex: 1 1 30%; }
+  .stage-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+  .stage-tools .ctl:first-child { grid-column: 1 / -1; }
+  .stage .seg button { padding: 9px 4px; }
+  .stepper { display: flex; width: 100%; }
+  .stepper output { flex: 1; }
+  .ctl-inline { width: 100%; }
+  .now-chord { font-size: 48px; }
+  .legend { font-size: 11px; gap: 2px 12px; }
+  .score-legend { margin-left: 0; }
+  .tempo { flex-basis: 100%; min-width: 0; }
+  .dock { gap: 7px; padding-left: 10px; padding-right: 10px; }
+  .dock-btn { width: 40px; height: 40px; }
+  .dock-tempo button { width: 36px; height: 40px; }
+  .layout-row .meta { flex: 1 1 100%; }
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <h1>Changes Trainer</h1>
+    <p class="tagline">Arpeggios, triads and scales through the changes, one position at a time.</p>
+  </header>
+
+  <details class="panel fold" id="tune-fold">
+    <summary>
+      <span class="chev" aria-hidden="true"></span>
+      <span class="fold-label">Tune</span>
+      <span class="fold-main" id="tune-name"></span>
+      <span class="meta" id="tune-meta"></span>
+      <span class="spacer"></span>
+      <span class="fold-hint">Change tune or key</span>
+    </summary>
+    <div class="fold-body">
+      <div class="songbar">
+        <label class="field"><span>Tune</span><select id="song"></select></label>
+        <label class="field"><span>Key</span><select id="key"></select></label>
+        <button type="button" id="edit-toggle" class="btn ghost" aria-expanded="false" aria-controls="editor">Edit chart</button>
+      </div>
+      <div id="editor" class="editor" hidden>
+        <div class="ed-grid">
+          <label class="field wide"><span>Title</span><input type="text" id="ed-title" autocomplete="off"></label>
+          <label class="field"><span>Key</span><input type="text" id="ed-key" autocomplete="off" placeholder="Gm"></label>
+          <label class="field"><span>Time</span><select id="ed-time"><option value="4">4/4</option><option value="3">3/4</option></select></label>
+        </div>
+        <label class="field"><span>Chords</span>
+          <textarea id="ed-chart" rows="6" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
+        </label>
+        <p class="hint">Separate bars with <code>|</code> or a new line. Two chords in one bar share it: <code>Dm7 G7</code>. <code>%</code> repeats the bar before it. Symbols such as <code>Cmaj7</code> <code>C-7</code> <code>Cm7b5</code> <code>C7b9</code> <code>C7alt</code> <code>Cdim7</code> <code>C6/G</code> all work.</p>
+        <p id="ed-msg" class="msg" role="status"></p>
+        <div class="ed-actions">
+          <button type="button" id="ed-save" class="btn">Save chart</button>
+          <button type="button" id="ed-new" class="btn ghost">New blank chart</button>
+          <button type="button" id="ed-delete" class="btn ghost danger">Delete this chart</button>
+        </div>
+      </div>
+    </div>
+  </details>
+
+  <details class="panel fold pattern" id="pattern-fold" open>
+    <summary>
+      <span class="chev" aria-hidden="true"></span>
+      <span class="fold-label">Pattern</span>
+      <span class="meta" id="pattern-sum"></span>
+    </summary>
+    <div class="fold-body plain">
+    <div class="panel-head">
+      <select id="tpl-select" aria-label="Pattern template"></select>
+      <button type="button" id="tpl-save-open" class="btn ghost small">Save as template</button>
+      <button type="button" id="tpl-delete" class="btn ghost small danger" hidden>Delete template</button>
+      <span class="meta" id="tpl-msg" role="status"></span>
+    </div>
+    <div class="tpl-new" id="tpl-new" hidden>
+      <input type="text" id="tpl-name" maxlength="60" autocomplete="off" aria-label="Template name" placeholder="Name this pattern, e.g. From the 3rd, triplets">
+      <button type="button" id="tpl-save" class="btn small">Save template</button>
+      <button type="button" id="tpl-cancel" class="btn ghost small">Cancel</button>
+    </div>
+    <div class="practice">
+      <div class="ctl"><span class="ctl-label" id="l-material">Play</span>
+        <div class="seg" role="radiogroup" aria-labelledby="l-material" data-key="material">
+          <button type="button" role="radio" data-val="arp">Arpeggios</button><button type="button" role="radio" data-val="triad">Triads</button><button type="button" role="radio" data-val="scale">Scales</button>
+        </div></div>
+      <div class="ctl"><span class="ctl-label" id="l-mode">Line</span>
+        <div class="seg" role="radiogroup" aria-labelledby="l-mode" data-key="mode">
+          <button type="button" role="radio" data-val="restart">Restart on each chord</button><button type="button" role="radio" data-val="connect">Connect through the changes</button>
+        </div></div>
+      <div class="ctl"><span class="ctl-label" id="l-start">Start each chord on</span>
+        <div class="seg" role="radiogroup" aria-labelledby="l-start" data-key="startTone" data-num="1">
+          <button type="button" role="radio" data-val="0">Root</button><button type="button" role="radio" data-val="1">3rd</button><button type="button" role="radio" data-val="2">5th</button><button type="button" role="radio" data-val="3">7th</button>
+        </div></div>
+      <div class="ctl"><span class="ctl-label" id="l-dir">Direction</span>
+        <div class="seg" role="radiogroup" aria-labelledby="l-dir" data-key="dir" data-num="1">
+          <button type="button" role="radio" data-val="1">Up</button><button type="button" role="radio" data-val="-1">Down</button><button type="button" role="radio" data-val="2">Up, then down</button><button type="button" role="radio" data-val="-2">Down, then up</button>
+        </div></div>
+      <div class="ctl"><span class="ctl-label" id="l-subdiv">Rhythm</span>
+        <div class="seg" role="radiogroup" aria-labelledby="l-subdiv" data-key="subdiv">
+          <button type="button" role="radio" data-val="whole">Whole</button><button type="button" role="radio" data-val="half">Half</button><button type="button" role="radio" data-val="quarter">Quarter</button><button type="button" role="radio" data-val="eighth">8ths</button><button type="button" role="radio" data-val="triplet">Triplets</button><button type="button" role="radio" data-val="sixteenth">16ths</button>
+        </div></div>
+    </div>
+    <p class="hint">A template saves these five settings and works on any tune. Position, tempo and the tune stay as they are.</p>
+    </div>
+  </details>
+
+  <details class="panel fold" id="ex-fold">
+    <summary>
+      <span class="chev" aria-hidden="true"></span>
+      <span class="fold-label">Exercise</span>
+      <span class="fold-main" id="ex-current"></span>
+      <span class="meta" id="ex-sum"></span>
+      <span class="spacer"></span>
+      <span class="fold-hint">Save, load or share</span>
+    </summary>
+    <div class="fold-body exercises">
+      <div class="ex-row">
+        <label class="field grow"><span>Saved exercises</span><select id="ex-select"></select></label>
+        <label class="field grow"><span>Name</span><input type="text" id="ex-name" maxlength="60" autocomplete="off" placeholder="Autumn Leaves, bars 1–3, from the 3rd"></label>
+        <button type="button" id="ex-save" class="btn">Save exercise</button>
+        <button type="button" id="ex-copy" class="btn ghost">Copy share code</button>
+        <button type="button" id="ex-delete" class="btn ghost danger" hidden>Delete</button>
+      </div>
+      <div class="ex-row">
+        <label class="field grow"><span>Got a code from a teacher or a friend?</span><input type="text" id="ex-code" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the share code here"></label>
+        <button type="button" id="ex-open" class="btn ghost">Open code</button>
+      </div>
+      <p id="ex-msg" class="msg" role="status"></p>
+      <p class="hint" id="ex-where"></p>
+    </div>
+  </details>
+
+  <details class="stagebox fold" id="stage-fold" open>
+    <summary>
+      <span class="chev" aria-hidden="true"></span>
+      <span class="fold-label">Fretboard</span>
+      <span class="fold-main" id="stage-chord"></span>
+      <span class="meta" id="stage-sum"></span>
+    </summary>
+    <div class="stage" aria-label="Current chord and fretboard">
+    <div class="now">
+      <div class="now-label"><span class="beat" id="beat" aria-hidden="true"></span><span id="now-label"></span></div>
+      <div class="now-chord" id="now-chord"></div>
+      <div class="now-scale" id="now-scale"></div>
+      <div class="now-notes" id="now-notes"></div>
+      <div class="now-next">Next<b id="now-next"></b></div>
+    </div>
+    <div class="fb-wrap"><svg id="fb" role="img" aria-label="Fretboard diagram for the current chord"></svg></div>
+    <div class="stage-tools">
+      <div class="ctl"><span class="ctl-label" id="l-pos">Position</span>
+        <div class="stepper" role="group" aria-labelledby="l-pos">
+          <button type="button" id="pos-down" aria-label="Lower position">&minus;</button>
+          <output id="pos-out"></output>
+          <button type="button" id="pos-up" aria-label="Higher position">+</button>
+        </div></div>
+      <div class="ctl"><span class="ctl-label" id="l-span">Reach</span>
+        <div class="seg" role="radiogroup" aria-labelledby="l-span" data-key="span" data-num="1">
+          <button type="button" role="radio" data-val="4">4 frets</button><button type="button" role="radio" data-val="5">5 frets</button><button type="button" role="radio" data-val="6">6 frets</button>
+        </div></div>
+      <div class="ctl"><span class="ctl-label" id="l-labels">Dots show</span>
+        <div class="seg" role="radiogroup" aria-labelledby="l-labels" data-key="labels">
+          <button type="button" role="radio" data-val="deg">Degrees</button><button type="button" role="radio" data-val="note">Notes</button>
+        </div></div>
+    </div>
+    <div class="legend" aria-hidden="true">
+      <span><i class="l-root"></i>Root</span><span><i class="l-tone"></i>Chord tone</span><span><i class="l-scale"></i>Scale tone</span><span><i class="l-cur"></i>Playing now</span>
+    </div>
+    </div>
+  </details>
+
+  <details class="panel fold" id="play-fold" open>
+    <summary>
+      <span class="chev" aria-hidden="true"></span>
+      <span class="fold-label">Playback</span>
+      <button type="button" id="play-mini" class="mini-play" aria-label="Play or pause"><span class="play-icon" aria-hidden="true"></span></button>
+      <span class="meta" id="play-sum"></span>
+    </summary>
+    <div class="fold-body plain transport" aria-label="Playback">
+    <div class="transport-main">
+      <div class="tp" role="group" aria-label="Transport">
+        <button type="button" id="prev-bar" class="tp-btn" aria-label="Back one bar" title="Back one bar (left arrow)"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="2.6" height="12" rx="1"/><path d="M16.5 4.4v11.2L7.2 10z"/></svg></button>
+        <button type="button" id="play" class="play" aria-pressed="false"><span class="play-icon" aria-hidden="true"></span><span id="play-label">Play</span></button>
+        <button type="button" id="next-bar" class="tp-btn" aria-label="Forward one bar" title="Forward one bar (right arrow)"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="14.4" y="4" width="2.6" height="12" rx="1"/><path d="M3.5 4.4v11.2L12.8 10z"/></svg></button>
+        <button type="button" id="stop" class="tp-btn" aria-label="Stop and go back to the start" title="Stop and go back to the start (Esc)"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.5" y="4.5" width="11" height="11" rx="1.6"/></svg></button>
+      </div>
+      <div class="tempo">
+        <label class="mini-label" for="tempo">Tempo</label>
+        <input type="range" id="tempo" min="40" max="260" step="1">
+        <input type="number" id="tempo-num" min="40" max="260" step="1" aria-label="Tempo in beats per minute">
+      </div>
+    </div>
+    <details class="fold sub" id="trainer-fold">
+      <summary>
+        <span class="chev" aria-hidden="true"></span>
+        <span class="fold-label">Speed trainer</span>
+        <span class="meta" id="trainer-sum"></span>
+      </summary>
+      <div class="fold-body trainer" id="trainer" role="group" aria-label="Speed trainer">
+        <label class="check"><input type="checkbox" id="trainer-on"> <b>Change the tempo each loop</b></label>
+        <label class="tr-field">from <input type="number" id="trainer-from" min="40" max="260" step="1" aria-label="Start tempo"></label>
+        <label class="tr-field">to <input type="number" id="trainer-to" min="40" max="260" step="1" aria-label="End tempo"> bpm,</label>
+        <label class="tr-field">by <input type="number" id="trainer-step" min="1" max="40" step="1" aria-label="Tempo change per loop"> each loop</label>
+        <span class="meta" id="trainer-status" role="status"></span>
+      </div>
+    </details>
+    <details class="fold sub" id="sound-fold">
+      <summary>
+        <span class="chev" aria-hidden="true"></span>
+        <span class="fold-label">Click and mix</span>
+        <span class="meta" id="sound-sum"></span>
+      </summary>
+      <div class="fold-body sound-body">
+        <div class="toggles">
+          <label class="check"><input type="checkbox" id="countin"> Count-in</label>
+          <label class="check"><input type="checkbox" id="click24"> Click on 2 and 4</label>
+          <label class="check"><input type="checkbox" id="swing"> Swing 8ths</label>
+        </div>
+        <div class="mixer" aria-label="Volumes">
+          <label><span class="mini-label">Click</span><input type="range" id="vol-click" min="0" max="100"></label>
+          <label><span class="mini-label">Chords</span><input type="range" id="vol-chords" min="0" max="100"></label>
+          <label><span class="mini-label">Bass</span><input type="range" id="vol-bass" min="0" max="100"></label>
+          <label><span class="mini-label">Line</span><input type="range" id="vol-line" min="0" max="100"></label>
+        </div>
+      </div>
+    </details>
+    <details class="fold sub" id="test-fold">
+      <summary>
+        <span class="chev" aria-hidden="true"></span>
+        <span class="fold-label">Test mode</span>
+        <span class="meta" id="test-sum">Off</span>
+      </summary>
+      <div class="fold-body test-body">
+        <label class="check"><input type="checkbox" id="test-on"> <b>Listen through the microphone and score my playing</b></label>
+        <span class="mic" aria-label="Microphone level and the note it hears"><span class="mic-bar"><i id="mic-level"></i></span><span class="mic-note" id="mic-note">–</span></span>
+        <label class="tr-field">Timing offset <input type="number" id="mic-latency" min="0" max="400" step="5" aria-label="Timing offset in milliseconds"> ms</label>
+        <button type="button" id="mic-cal" class="btn ghost small">Calibrate</button>
+        <p class="hint" id="test-msg" role="status">Wear headphones so the microphone hears only your guitar. The guide line is silent while test mode is on.</p>
+      </div>
+    </details>
+    </div>
+  </details>
+
+  <details class="panel fold" id="chart-fold" open>
+    <summary>
+      <span class="chev" aria-hidden="true"></span>
+      <span class="fold-label">Chart</span>
+      <span class="meta" id="loop-info"></span>
+    </summary>
+    <div class="fold-body plain">
+    <div class="panel-head">
+      <button type="button" id="loop-clear" class="btn ghost small" hidden>Play the whole form</button>
+      <span class="spacer"></span>
+      <div class="ctl-inline"><span class="ctl-label" id="l-repeat">Each time round</span>
+        <div class="seg" role="radiogroup" aria-labelledby="l-repeat" data-key="repeat">
+          <button type="button" role="radio" data-val="continue">The line carries on</button><button type="button" role="radio" data-val="same">Same notes again</button>
+        </div></div>
+    </div>
+    <div id="chart" class="chart"></div>
+    <p class="hint">Click a bar to loop it, a second bar to stretch the loop. Changing the loop keeps the notes already on those bars.</p>
+    </div>
+  </details>
+
+  <details class="panel fold" id="line-fold" open>
+    <summary>
+      <span class="chev" aria-hidden="true"></span>
+      <span class="fold-label">Line</span>
+      <span class="meta" id="line-meta"></span>
+    </summary>
+    <div class="fold-body plain">
+    <div class="panel-head">
+      <label class="check"><input type="checkbox" id="tab-full"> Show the whole form</label>
+    </div>
+    <div class="score" id="score" hidden>
+      <span class="score-pct" id="score-pct">–</span>
+      <span class="score-detail" id="score-detail">Play to get a score.</span>
+      <span class="score-history" id="score-history"></span>
+      <span class="score-legend" aria-hidden="true"><span class="k ok">right and on time</span><span class="k off">right note, early or late</span><span class="k bad">wrong or missed</span></span>
+    </div>
+    <div id="tab" class="tab"></div>
+    </div>
+  </details>
+
+  <p class="layout-row"><span class="meta">Drag a section by its dotted handle to rearrange the page.</span> <button type="button" id="layout-reset" class="btn ghost small">Reset the layout</button></p>
+  <p class="keys"><kbd>Space</kbd> play or pause &nbsp; <kbd>&larr;</kbd> <kbd>&rarr;</kbd> back or forward a bar &nbsp; <kbd>Esc</kbd> stop &nbsp; <kbd>&uarr;</kbd> <kbd>&darr;</kbd> tempo &nbsp; <kbd>[</kbd> <kbd>]</kbd> position</p>
+</div>
+
+<div class="dock" id="dock" role="group" aria-label="Playback controls">
+  <button type="button" id="dock-prev" class="dock-btn" aria-label="Back one bar"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="2.6" height="12" rx="1"/><path d="M16.5 4.4v11.2L7.2 10z"/></svg></button>
+  <button type="button" id="dock-play" class="dock-play" aria-label="Play"><span class="play-icon" aria-hidden="true"></span></button>
+  <button type="button" id="dock-next" class="dock-btn" aria-label="Forward one bar"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="14.4" y="4" width="2.6" height="12" rx="1"/><path d="M3.5 4.4v11.2L12.8 10z"/></svg></button>
+  <div class="dock-now"><span class="dock-chord" id="dock-chord"></span><span class="dock-sub" id="dock-sub"></span></div>
+  <div class="dock-tempo" role="group" aria-label="Tempo"><button type="button" id="dock-slower" aria-label="Slower">&minus;</button><output id="dock-bpm"></output><button type="button" id="dock-faster" aria-label="Faster">+</button></div>
+</div>
+
+<script>
+/*__ENGINE__*/
+</script>
+<script>
+/*__APP__*/
+</script>
+</body>
+</html>

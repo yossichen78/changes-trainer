@@ -1,0 +1,1647 @@
+/* Changes Trainer — page logic: state, audio, scheduler, drawing. */
+(function () {
+  'use strict';
+  const E = window.Engine;
+  const mod = E.mod;
+  const $ = (id) => document.getElementById(id);
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  const STORE_KEY = 'changes-trainer-v1';
+  const reduceMotion = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV'];
+  const MAX_POS = 15;
+
+  function el(tag, cls, text) {
+    const n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function sv(tag, attrs, parent) {
+    const n = document.createElementNS(SVGNS, tag);
+    if (attrs) for (const k in attrs) n.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(n);
+    return n;
+  }
+  const prettyAcc = (s) => s.replace(/b/g, '♭').replace(/#/g, '♯');
+  const prettySuffix = (s) => s.replace(/b(?=\d)/g, '♭').replace(/#(?=\d)/g, '♯');
+
+  /* ---------- state ---------- */
+
+  const DEFAULTS = {
+    songId: 'autumn-leaves', transpose: 0, tempo: 96, countIn: true, click24: false, swing: false,
+    material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth', pos: 5, span: 5,
+    labels: 'deg', loop: null, tabFull: false,
+    vol: { click: 0.7, chords: 0.55, bass: 0.6, line: 0.7 }, custom: [],
+    trainer: { on: false, from: 80, to: 140, step: 5 },
+    exercises: [], exGone: [], exCurrent: null, templates: [], micLatency: null, repeat: 'continue',
+    folds: {}, order: [],
+  };
+  const S = JSON.parse(JSON.stringify(DEFAULTS));
+
+  function loadState(extra) {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) { /* storage may be unavailable */ }
+    for (const src of [saved, extra]) {
+      if (!src || typeof src !== 'object') continue;
+      for (const k of Object.keys(DEFAULTS)) if (src[k] !== undefined) S[k] = src[k];
+    }
+    S.vol = Object.assign({}, DEFAULTS.vol, S.vol && typeof S.vol === 'object' ? S.vol : {});
+    S.custom = Array.isArray(S.custom) ? S.custom.filter((c) => c && c.id && typeof c.chart === 'string') : [];
+    S.exercises = (Array.isArray(S.exercises) ? S.exercises : []).map(normalizeEx).filter(Boolean);
+    S.templates = (Array.isArray(S.templates) ? S.templates : []).map(normalizeTpl).filter(Boolean);
+    S.exGone = Array.isArray(S.exGone) ? S.exGone.filter((x) => typeof x === 'string').slice(-200) : [];
+    if (!S.exercises.some((e) => e.id === S.exCurrent)) S.exCurrent = null;
+    sanitize();
+  }
+  function sanitize() {
+    if (!S.folds || typeof S.folds !== 'object' || Array.isArray(S.folds)) S.folds = {};
+    S.order = Array.isArray(S.order) ? S.order.filter((x) => typeof x === 'string').slice(0, 20) : [];
+    S.micLatency = S.micLatency == null || !Number.isFinite(+S.micLatency) ? null : clamp(Math.round(+S.micLatency), 0, 400);
+    S.tempo = clamp(Math.round(+S.tempo) || 96, 40, 260);
+    const tr = S.trainer && typeof S.trainer === 'object' ? S.trainer : {};
+    S.trainer = {
+      on: !!tr.on,
+      from: clamp(Math.round(+tr.from) || 80, 40, 260),
+      to: clamp(Math.round(+tr.to) || 140, 40, 260),
+      step: clamp(Math.round(+tr.step) || 5, 1, 40),
+    };
+    S.transpose = mod(Math.round(+S.transpose) || 0, 12);
+    S.pos = clamp(Math.round(+S.pos) || 0, 0, MAX_POS);
+    S.span = [4, 5, 6].includes(+S.span) ? +S.span : 5;
+    S.startTone = clamp(Math.round(+S.startTone) || 0, 0, 3);
+    S.dir = [1, -1, 2, -2].includes(+S.dir) ? +S.dir : 1;
+    if (!['arp', 'triad', 'scale'].includes(S.material)) S.material = 'arp';
+    if (!['restart', 'connect'].includes(S.mode)) S.mode = 'restart';
+    if (!['whole', 'half', 'quarter', 'eighth', 'triplet', 'sixteenth'].includes(S.subdiv)) S.subdiv = 'eighth';
+    if (!['deg', 'note'].includes(S.labels)) S.labels = 'deg';
+    if (!['continue', 'same'].includes(S.repeat)) S.repeat = 'continue';
+    if (!allSongs().some((s) => s.id === S.songId)) S.songId = DEFAULTS.songId;
+  }
+  function saveState() {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); } catch (e) { /* fine without it */ }
+  }
+
+  const allSongs = () => E.SONGS.concat(S.custom);
+  const currentSong = () => allSongs().find((s) => s.id === S.songId) || E.SONGS[0];
+
+  /* ---------- model: analysed song + backing ---------- */
+
+  // M.total is the whole form in ticks; a loop (M.range, in bars) is a window on it.
+  const M = { song: null, an: null, range: { from: 0, to: 0 }, total: 0, backing: new Map() };
+  // P.tick is the playhead, in ticks from the top of the form. P.chorus counts times round since the last Stop.
+  const P = { playing: false, fresh: true, tick: 0, countIn: 0, nextTime: 0, chorus: 0, base: 0, lines: new Map(), queue: [], timer: 0, raf: 0 };
+  const V = { chorus: 0, line: null, tick: 0, bar: -1, ci: -1, note: -1, cells: [], tabEls: [], tabRows: [], curRow: null };
+  let FB = null;
+
+  function setRange() {
+    const nb = M.an.bars.length;
+    if (S.loop && (S.loop.from >= nb || S.loop.to >= nb || S.loop.from > S.loop.to)) S.loop = null;
+    M.range = S.loop ? { from: S.loop.from, to: S.loop.to } : { from: 0, to: Math.max(0, nb - 1) };
+  }
+  function buildModel() {
+    M.song = currentSong();
+    M.an = E.analyze(M.song, S.transpose);
+    const nb = M.an.bars.length;
+    M.total = nb * M.an.ticksPerBar;
+    M.backing = nb ? E.buildBacking(M.an, { from: 0, to: nb - 1 }) : new Map();
+    setRange();
+  }
+  const loopStart = () => M.range.from * M.an.ticksPerBar;
+  const loopEnd = () => (M.range.to + 1) * M.an.ticksPerBar;
+  const barOf = (tick) => clamp(Math.floor(Math.max(0, tick) / M.an.ticksPerBar), 0, Math.max(0, M.an.bars.length - 1));
+
+  const lineOpts = () => ({
+    material: S.material, mode: S.mode, startTone: S.startTone, dir: S.dir, subdiv: S.subdiv, pos: S.pos, span: S.span,
+  });
+
+  function indexLine(L) {
+    L.byTick = new Map();
+    L.noteAt = new Int32Array(Math.max(1, M.total)).fill(-1);
+    L.notes.forEach((n, i) => {
+      L.byTick.set(n.tick, i);
+      const end = i + 1 < L.notes.length ? L.notes[i + 1].tick : M.total;
+      for (let t = n.tick; t < end; t++) L.noteAt[t] = i;
+    });
+    return L;
+  }
+
+  // The line for one time round, always written out for the whole form.
+  // "Same notes again" reuses the last one. "The line carries on" rewrites it from the first looped
+  // bar onward, continuing from where the looped bars ended; bars before the loop keep what they had.
+  function getLine(ch) {
+    let L = P.lines.get(ch);
+    if (L) return L;
+    const nb = M.an.bars.length;
+    const prev = ch > P.base ? getLine(ch - 1) : null;
+    if (!prev) L = indexLine(E.generateLine(M.an, { from: 0, to: nb - 1 }, lineOpts(), null));
+    else if (S.repeat === 'same' || S.mode !== 'connect') L = prev;
+    else {
+      let last = null;
+      for (const n of prev.notes) { if (n.bar > M.range.to) break; last = n; }
+      const gen = E.generateLine(M.an, { from: M.range.from, to: nb - 1 }, lineOpts(), last ? { pitch: last.pitch, dir: last.d, slot: last.sd } : null);
+      const shift = loopStart();
+      gen.notes.forEach((n) => { n.tick += shift; });
+      L = indexLine({ notes: prev.notes.filter((n) => n.bar < M.range.from).concat(gen.notes) });
+    }
+    P.lines.set(ch, L);
+    for (const k of Array.from(P.lines.keys())) if (k < ch - 3) P.lines.delete(k);
+    return L;
+  }
+  // Forget lines prepared for later times round, so a changed loop or repeat setting applies from the next one.
+  function dropFutureLines() {
+    for (const k of Array.from(P.lines.keys())) if (k > V.chorus) P.lines.delete(k);
+  }
+
+  /* ---------- audio ---------- */
+
+  const GAIN = { click: 0.9, chords: 0.9, bass: 1.0, line: 1.0 };
+  const A = {
+    ctx: null, master: null, bus: {},
+    init() {
+      if (this.ctx) return true;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      const ctx = this.ctx = new AC();
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -16; comp.knee.value = 12; comp.ratio.value = 4;
+      comp.attack.value = 0.004; comp.release.value = 0.2;
+      this.master = ctx.createGain();
+      this.master.gain.value = 0.9;
+      this.master.connect(comp); comp.connect(ctx.destination);
+      ['click', 'chords', 'bass', 'line'].forEach((k) => {
+        const g = ctx.createGain();
+        g.gain.value = S.vol[k] * S.vol[k] * GAIN[k];
+        g.connect(this.master);
+        this.bus[k] = g;
+      });
+      this.cut();
+      return true;
+    },
+    // Silence everything already sounding or queued, without touching what gets scheduled next.
+    cut() {
+      const ctx = this.ctx, t = ctx.currentTime, old = this.in;
+      this.in = {};
+      Object.keys(this.bus).forEach((k) => { const g = ctx.createGain(); g.connect(this.bus[k]); this.in[k] = g; });
+      if (old) {
+        Object.keys(old).forEach((k) => old[k].gain.setTargetAtTime(0, t, 0.012));
+        setTimeout(() => Object.keys(old).forEach((k) => old[k].disconnect()), 500);
+      }
+    },
+    setVol(k, v) {
+      if (this.ctx) this.bus[k].gain.setTargetAtTime(v * v * GAIN[k], this.ctx.currentTime, 0.03);
+    },
+    open() { /* kept for callers; cut() already leaves a clean, open path */ },
+    close() { if (this.ctx) this.cut(); },
+    hz(p) { return 440 * Math.pow(2, (p - 69) / 12); },
+    click(t, accent) {
+      const c = this.ctx, o = c.createOscillator(), f = c.createBiquadFilter(), g = c.createGain();
+      const hz = accent ? 1760 : 1175;
+      o.type = 'square'; o.frequency.value = hz;
+      f.type = 'bandpass'; f.frequency.value = hz; f.Q.value = 3;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(accent ? 0.55 : 0.34, t + 0.002);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+      o.connect(f); f.connect(g); g.connect(this.in.click);
+      o.start(t); o.stop(t + 0.08);
+    },
+    chord(t, pitches, dur) {
+      const c = this.ctx, lp = c.createBiquadFilter(), g = c.createGain();
+      const end = t + Math.max(0.18, dur - 0.04);
+      lp.type = 'lowpass'; lp.frequency.value = 1500; lp.Q.value = 0.4;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.2, t + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.085, t + Math.min(0.55, (end - t) * 0.6));
+      g.gain.linearRampToValueAtTime(0.06, end);
+      g.gain.linearRampToValueAtTime(0.0001, end + 0.07);
+      lp.connect(g); g.connect(this.in.chords);
+      pitches.forEach((p) => {
+        [0, 5].forEach((cents) => {
+          const o = c.createOscillator();
+          o.type = 'triangle'; o.frequency.value = this.hz(p); o.detune.value = cents;
+          o.connect(lp); o.start(t); o.stop(end + 0.1);
+        });
+      });
+    },
+    bass(t, pitch, dur) {
+      const c = this.ctx, o = c.createOscillator(), lp = c.createBiquadFilter(), g = c.createGain();
+      const len = Math.max(0.15, Math.min(dur, 1.6));
+      o.type = 'triangle'; o.frequency.value = this.hz(pitch);
+      lp.type = 'lowpass'; lp.frequency.value = 700;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.6, t + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.2, t + len * 0.75);
+      g.gain.linearRampToValueAtTime(0.0001, t + len);
+      o.connect(lp); lp.connect(g); g.connect(this.in.bass);
+      o.start(t); o.stop(t + len + 0.03);
+    },
+    pluck(t, pitch, dur) {
+      const c = this.ctx, lp = c.createBiquadFilter(), g = c.createGain();
+      const f = this.hz(pitch), len = Math.max(0.28, Math.min(dur * 1.6, 1.4));
+      lp.type = 'lowpass'; lp.Q.value = 1;
+      lp.frequency.setValueAtTime(Math.min(6500, f * 9), t);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(500, f * 2), t + 0.22);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.36, t + 0.004);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      lp.connect(g); g.connect(this.in.line);
+      [['sawtooth', 0], ['triangle', -6]].forEach(([type, cents]) => {
+        const o = c.createOscillator();
+        o.type = type; o.frequency.value = f; o.detune.value = cents;
+        o.connect(lp); o.start(t); o.stop(t + len + 0.03);
+      });
+    },
+  };
+
+  /* ---------- speed trainer ---------- */
+
+  function showTempo() { $('tempo').value = S.tempo; $('tempo-num').value = S.tempo; playSummary(); }
+  function playSummary() { $('dock-bpm').textContent = S.tempo; $('play-sum').textContent = S.tempo + ' bpm · ' + (P.playing ? 'playing' : P.fresh ? 'stopped' : 'paused'); }
+
+  // Called each time the loop comes round: move the tempo one step toward the target and hold there.
+  function stepTrainer() {
+    const t = S.trainer;
+    if (!t.on) return;
+    const up = t.to >= t.from;
+    if (up ? S.tempo < t.to : S.tempo > t.to) {
+      S.tempo = up ? Math.min(t.to, S.tempo + t.step) : Math.max(t.to, S.tempo - t.step);
+      showTempo();
+    }
+    trainerStatus();
+  }
+
+  function trainerStatus() {
+    const t = S.trainer;
+    let txt = '';
+    if (t.on && t.from === t.to) txt = 'Start and end are the same tempo.';
+    else if (t.on && !P.playing) {
+      const loops = Math.ceil(Math.abs(t.to - t.from) / t.step);
+      txt = 'Reaches ' + t.to + ' after ' + loops + (loops === 1 ? ' loop' : ' loops') + ', then stays there.';
+    } else if (t.on) {
+      const up = t.to >= t.from;
+      const done = up ? S.tempo >= t.to : S.tempo <= t.to;
+      const next = up ? Math.min(t.to, S.tempo + t.step) : Math.max(t.to, S.tempo - t.step);
+      txt = 'Loop ' + (P.chorus + 1) + ' at ' + S.tempo + ' bpm · ' + (done ? 'holding here' : 'next loop ' + next);
+    }
+    $('trainer-status').textContent = txt;
+    $('trainer-sum').textContent = !t.on ? 'Off'
+      : P.playing ? 'Loop ' + (P.chorus + 1) + ' · ' + S.tempo + ' bpm'
+        : t.from + ' → ' + t.to + ' bpm, ' + (t.to >= t.from ? '+' : '−') + t.step + ' each loop';
+  }
+
+  /* ---------- scheduler ---------- */
+
+  function scheduleCount(left, time) {
+    const bt = M.an.ticksPerBar - left;
+    const onBeat = bt % E.TPB === 0;
+    if (onBeat) A.click(time, bt === 0);
+    P.queue.push({ time, tick: -1, chorus: P.chorus, beat: onBeat });
+  }
+
+  function scheduleTick(tick, time) {
+    const spt = 60 / S.tempo / E.TPB;
+    const bt = tick % M.an.ticksPerBar;
+    if (bt % E.TPB === 0) {
+      const beat = bt / E.TPB;
+      if (!S.click24) A.click(time, beat === 0);
+      else if (beat % 2 === 1) A.click(time, false);
+    }
+    const evs = M.backing.get(tick);
+    if (evs) {
+      for (const ev of evs) {
+        if (ev.type === 'chord') A.chord(time, ev.pitches, ev.dur * spt);
+        else A.bass(time, ev.pitch, ev.dur * spt);
+      }
+    }
+    const L = getLine(P.chorus);
+    const i = L.byTick.get(tick);
+    if (i != null) {
+      const n = L.notes[i];
+      const late = S.swing && S.subdiv === 'eighth' && tick % E.TPB === 6 ? 2 * spt : 0;
+      if (T.on) {
+        // Under test the guide line stays silent and the note goes to the scorer instead.
+        T.scorer.expect({ idx: i, chorus: P.chorus, time: time + late, dur: n.dur * spt, pitch: n.pitch });
+        if (T.simBus) simNote(i, time + late, n.pitch);
+      } else A.pluck(time + late, n.pitch, n.dur * spt);
+    }
+    P.queue.push({ time, tick, chorus: P.chorus });
+  }
+
+  function pump() {
+    if (!P.playing) return;
+    const ahead = document.hidden ? 1.4 : 0.14;
+    const now = A.ctx.currentTime;
+    if (P.nextTime < now - 0.25) P.nextTime = now + 0.05; // tab was asleep; pick the beat back up
+    while (P.nextTime < now + ahead) {
+      if (P.countIn > 0) { scheduleCount(P.countIn, P.nextTime); P.countIn--; }
+      else {
+        scheduleTick(P.tick, P.nextTime);
+        P.tick++;
+        // round again at the end of the looped bars, or at the end of the form if the playhead is past them
+        if (P.tick === loopEnd() || P.tick >= M.total) { P.tick = loopStart(); P.chorus++; stepTrainer(); }
+      }
+      P.nextTime += 60 / S.tempo / E.TPB;
+    }
+  }
+
+  function frame() {
+    if (!P.playing) return;
+    const now = A.ctx.currentTime;
+    let ev = null, beat = false;
+    while (P.queue.length && P.queue[0].time <= now) { ev = P.queue.shift(); if (ev.beat) beat = true; }
+    if (ev) showTick(ev.tick, ev.chorus, beat);
+    P.raf = requestAnimationFrame(frame);
+  }
+
+  function setPlayUI() {
+    const b = $('play');
+    b.classList.toggle('on', P.playing);
+    b.setAttribute('aria-pressed', String(P.playing));
+    $('play-label').textContent = P.playing ? 'Pause' : P.fresh ? 'Play' : 'Resume';
+    $('play-mini').classList.toggle('on', P.playing);
+    $('dock-play').classList.toggle('on', P.playing);
+    $('dock-play').setAttribute('aria-label', P.playing ? 'Pause' : P.fresh ? 'Play' : 'Resume');
+    $('play-mini').setAttribute('aria-label', P.playing ? 'Pause' : P.fresh ? 'Play' : 'Resume');
+    playSummary();
+    $('stop').disabled = P.fresh && !P.playing;
+  }
+
+  // Play and Resume are the same move: come in at the top of the bar the playhead is on.
+  function play() {
+    if (P.playing || !M.total) return;
+    if (!A.init()) { $('now-label').textContent = 'This browser has no Web Audio'; return; }
+    const go = () => {
+      if (P.playing) return;
+      if (P.fresh) {
+        V.chorus = P.chorus; V.note = -1;
+        renderTab();
+        resetScore();
+        if (S.trainer.on) { S.tempo = S.trainer.from; showTempo(); }
+      }
+      P.fresh = false; P.playing = true; P.queue.length = 0;
+      P.tick = barOf(P.tick) * M.an.ticksPerBar;
+      P.countIn = S.countIn ? M.an.ticksPerBar : 0;
+      P.nextTime = A.ctx.currentTime + 0.08;
+      trainerStatus(); setPlayUI();
+      P.timer = setInterval(pump, 25);
+      pump();
+      P.raf = requestAnimationFrame(frame);
+    };
+    const r = A.ctx.resume();
+    if (r && typeof r.then === 'function') r.then(go, go); else go();
+  }
+
+  // Pause holds the bar, its chord and shape, and the line as it was being played.
+  function pause() {
+    if (!P.playing) return;
+    P.playing = false;
+    clearInterval(P.timer); cancelAnimationFrame(P.raf);
+    if (T.on) T.scorer.clear(); // notes queued past the pause are not counted
+    A.close();
+    P.queue.length = 0; P.countIn = 0;
+    P.chorus = V.chorus;
+    P.tick = (V.bar >= 0 ? V.bar : barOf(P.tick)) * M.an.ticksPerBar;
+    dropFutureLines();
+    if (V.bar >= 0) {
+      const txt = 'Paused · bar ' + (V.bar + 1) + ' of ' + M.an.bars.length;
+      $('now-label').textContent = txt;
+      $('dock-sub').textContent = txt;
+    } else showCursor();
+    setPlayUI(); trainerStatus();
+  }
+
+  // Stop goes back to the start and lets the line begin afresh.
+  function stop() {
+    const was = P.playing;
+    P.playing = false;
+    clearInterval(P.timer); cancelAnimationFrame(P.raf);
+    if (T.on) T.scorer.clear();
+    A.close();
+    P.chorus = 0; P.base = 0; P.lines.clear(); P.queue.length = 0; P.countIn = 0; P.fresh = true;
+    P.tick = M.total ? loopStart() : 0;
+    setPlayUI();
+    resetView();
+    const review = T.on && was; // under test the last loop stays on screen with its marks
+    if (!review) renderTab();
+    showCursor(review);
+    trainerStatus();
+  }
+
+  // While playing: jump to the top of a bar. Otherwise: move the cursor there.
+  function goToBar(bar) {
+    const nb = M.an.bars.length;
+    if (!nb) return;
+    P.tick = mod(bar, nb) * M.an.ticksPerBar;
+    if (P.playing) {
+      A.cut();
+      if (T.on) T.scorer.clear();
+      P.countIn = 0; P.queue.length = 0;
+      P.nextTime = A.ctx.currentTime + 0.06;
+    } else showCursor();
+  }
+  function stepBar(dir) {
+    if (!M.total) return;
+    const tpbar = M.an.ticksPerBar;
+    if (!P.playing) { goToBar(barOf(P.tick) + dir); return; }
+    const cur = V.bar >= 0 ? V.bar : barOf(P.tick);
+    const into = V.tick - cur * tpbar;
+    // back: the top of this bar, or the bar before if this one has only just begun
+    goToBar(dir < 0 ? (into < E.TPB ? cur - 1 : cur) : cur + 1);
+  }
+
+  /* ---------- drawing: chords ---------- */
+
+  function fillChord(node, ch) {
+    node.textContent = '';
+    node.append(el('span', 'r', prettyAcc(ch.rootName)));
+    if (ch.suffix) node.append(el('span', 'q', prettySuffix(ch.suffix)));
+    if (ch.bassName) node.append(el('span', 'b', '/' + prettyAcc(ch.bassName)));
+    return node;
+  }
+  const chordText = (ch) => prettyAcc(ch.rootName) + prettySuffix(ch.suffix) + (ch.bassName ? '/' + prettyAcc(ch.bassName) : '');
+
+  function degreeLabel(ch, iv) {
+    if (iv === 9 && ch.kind === 'dim') return '°7';
+    if (iv === 8) return ch.fifth === 8 ? '♯5' : '♭6';
+    if (iv === 6) return ch.fifth === 6 ? '♭5' : '♯4';
+    return E.DEGREE_LABELS[iv].replace(/^b/, '♭').replace(/^#/, '♯');
+  }
+  const noteName = (pc) => prettyAcc(M.an.spell(pc));
+
+  /* ---------- drawing: chart ---------- */
+
+  function renderChart() {
+    const host = $('chart');
+    host.textContent = '';
+    V.cells = [];
+    const nb = M.an.bars.length;
+    const keyName = E.keyNameFor(M.song, S.transpose);
+    $('tune-name').textContent = M.song.title;
+    $('tune-meta').textContent = nb
+      ? prettyAcc(keyName.replace(/m$/, '')) + (/m$/.test(keyName) ? ' minor' : ' major') + ' · ' + nb + ' bars · ' + M.an.beatsPerBar + '/4'
+      : 'no bars yet';
+    M.an.bars.forEach((bar, b) => {
+      const cell = el('button', 'bar' + (bar.chords.length > 1 ? ' multi' : ''));
+      cell.type = 'button';
+      cell.setAttribute('aria-label', 'Bar ' + (b + 1) + ': ' + bar.chords.map(chordText).join(', '));
+      cell.append(el('span', 'num', String(b + 1)));
+      const chs = el('span', 'chs');
+      bar.chords.forEach((ch) => {
+        const c = el('span', 'ch');
+        c.style.flex = ch.durTicks + ' 1 0';
+        c.append(fillChord(el('span', 'chord'), ch));
+        chs.append(c);
+      });
+      cell.append(chs);
+      cell.addEventListener('click', () => onBarClick(b));
+      host.append(cell);
+      V.cells.push(cell);
+    });
+    if (!nb) host.append(el('p', 'empty', 'This chart has no bars yet. Open Edit chart to add some.'));
+    paintLoop();
+  }
+
+  function paintLoop() {
+    const nb = M.an.bars.length;
+    V.cells.forEach((c, b) => c.classList.toggle('out', b < M.range.from || b > M.range.to));
+    const looping = !!S.loop;
+    $('loop-clear').hidden = !looping;
+    $('loop-info').textContent = looping
+      ? (S.loop.from === S.loop.to ? 'Looping bar ' + (S.loop.from + 1) : 'Looping bars ' + (S.loop.from + 1) + '–' + (S.loop.to + 1))
+      : (nb ? 'Looping the whole form' : '');
+  }
+
+  // Changing the loop never rewrites the line: the looped bars keep the notes they already had.
+  function applyLoop() {
+    setRange();
+    paintLoop();
+    dropFutureLines();
+    const bar = barOf(P.playing ? V.tick : P.tick);
+    const outside = bar < M.range.from || bar > M.range.to;
+    renderTab();
+    if (P.playing) { if (outside) goToBar(M.range.from); }
+    else { if (outside || P.fresh) P.tick = loopStart(); showCursor(); }
+    saveState();
+  }
+
+  function onBarClick(b) {
+    if (!S.loop) S.loop = { from: b, to: b };
+    else if (S.loop.from === S.loop.to && b === S.loop.from) S.loop = null;
+    else if (S.loop.from === S.loop.to) S.loop = { from: Math.min(b, S.loop.from), to: Math.max(b, S.loop.from) };
+    else S.loop = { from: b, to: b };
+    applyLoop();
+  }
+
+  /* ---------- drawing: fretboard ---------- */
+
+  function drawFretboard() {
+    const svg = $('fb');
+    svg.textContent = '';
+    const lo = S.pos, hi = S.pos + S.span - 1;
+    const first = lo === 0 ? 0 : Math.max(1, lo - 1), last = hi + 1;
+    const n = last - first + 1;
+    // Match the drawing width to the space it gets, so dots stay finger-sized on a phone.
+    const W = clamp(Math.round(svg.parentNode.clientWidth) || 760, 400, 760);
+    const H = 236, L = 40, R = 12, T = 24, B = 40;
+    const cw = (W - L - R) / n, gap = (H - T - B) / 5;
+    const x = (f) => L + (f - first + 0.5) * cw;
+    const y = (s) => T + (5 - s) * gap;
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+
+    sv('rect', { class: 'fb-window', x: L + (lo - first) * cw, y: T - 16, width: S.span * cw, height: 5 * gap + 32, rx: 12 }, svg);
+    for (let f = first; f <= last; f++) {
+      if ([3, 5, 7, 9, 15, 17, 19, 21].includes(f)) sv('circle', { class: 'fb-inlay', cx: x(f), cy: T + 2.5 * gap, r: 5.5 }, svg);
+      if (f === 12) {
+        sv('circle', { class: 'fb-inlay', cx: x(f), cy: T + 1.5 * gap, r: 5.5 }, svg);
+        sv('circle', { class: 'fb-inlay', cx: x(f), cy: T + 3.5 * gap, r: 5.5 }, svg);
+      }
+    }
+    const wire = (xx, nut) => sv('line', { class: nut ? 'fb-nut' : 'fb-fret', x1: xx, x2: xx, y1: T, y2: T + 5 * gap }, svg);
+    if (first >= 1) wire(L, first === 1);
+    for (let f = first; f <= last; f++) wire(L + (f - first + 1) * cw, f === 0);
+    for (let s = 0; s < 6; s++) sv('line', { class: 'fb-string', x1: L, x2: W - R, y1: y(s), y2: y(s), 'stroke-width': (1 + (5 - s) * 0.42).toFixed(2) }, svg);
+    for (let f = first; f <= last; f++) {
+      const t = sv('text', { class: 'fb-num' + (f >= lo && f <= hi ? ' in' : ''), x: x(f), y: H - 12 }, svg);
+      t.textContent = f === 0 ? 'open' : String(f);
+    }
+    ['E', 'A', 'D', 'G', 'B', 'e'].forEach((nm, s) => {
+      const t = sv('text', { class: 'fb-sname', x: 16, y: y(s) + 4 }, svg);
+      t.textContent = nm;
+    });
+    FB = { x, y, dots: sv('g', {}, svg), cur: sv('circle', { class: 'fb-cur', r: 17.5, cx: -60, cy: -60 }, svg) };
+  }
+
+  function drawDots(ch) {
+    FB.dots.textContent = '';
+    if (!ch) return;
+    E.chordDots(ch, S.material, S.pos, S.span).forEach((d) => {
+      const g = sv('g', { class: 'dot ' + (d.root ? 'root' : d.chordTone ? 'tone' : 'scale') }, FB.dots);
+      sv('circle', { cx: FB.x(d.f), cy: FB.y(d.s), r: 13 }, g);
+      const t = sv('text', { x: FB.x(d.f), y: FB.y(d.s) + 0.5 }, g);
+      t.textContent = S.labels === 'note' ? noteName(d.pitch) : degreeLabel(ch, d.iv);
+    });
+  }
+
+  /* ---------- drawing: tab ---------- */
+
+  function renderTab() {
+    const host = $('tab');
+    host.textContent = '';
+    host.classList.toggle('full', !!S.tabFull);
+    V.tabEls = []; V.tabRows = []; V.curRow = null;
+    if (!M.total) { host.append(el('p', 'empty', 'Nothing to play yet.')); $('line-meta').textContent = ''; return; }
+    const line = getLine(V.chorus);
+    V.line = line;
+    const tpbar = M.an.ticksPerBar, nb = M.range.to - M.range.from + 1;
+    const step = S.subdiv === 'whole' ? tpbar : E.SUBDIV[S.subdiv];
+    const perBar = Math.ceil(tpbar / step);
+    const W = Math.max(280, Math.floor(host.clientWidth) - 2);
+    const PAD = 8;
+    // phones get a slightly tighter minimum, so a bar of 8ths still fits two to a row
+    const fit = Math.floor((W - 2 * PAD) / (W < 420 ? Math.max(perBar * 15.5 + 18, 96) : Math.max(perBar * 17 + 26, 100)));
+    const bpr = fit >= 4 ? 4 : fit >= 2 ? 2 : 1;
+    const barW = (W - 2 * PAD) / bpr;
+    const G = 15, TOP = 34, H = TOP + 5 * G + 24;
+    const byBar = new Map();
+    line.notes.forEach((n, i) => { if (!byBar.has(n.bar)) byBar.set(n.bar, []); byBar.get(n.bar).push(i); });
+
+    for (let r = 0; r * bpr < nb; r++) {
+      const count = Math.min(bpr, nb - r * bpr);
+      const firstBar = M.range.from + r * bpr;
+      const row = el('div', 'row');
+      const svg = sv('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+        'aria-label': 'Tab for bars ' + (firstBar + 1) + ' to ' + (firstBar + count) }, row);
+      const x0 = PAD, x1 = PAD + count * barW;
+      for (let s = 0; s < 6; s++) sv('line', { class: 't-line', x1: x0, x2: x1, y1: TOP + (5 - s) * G, y2: TOP + (5 - s) * G }, svg);
+      for (let k = 0; k <= count; k++) sv('line', { class: 't-bar', x1: x0 + k * barW, x2: x0 + k * barW, y1: TOP, y2: TOP + 5 * G }, svg);
+      for (let k = 0; k < count; k++) {
+        const b = firstBar + k, bx = x0 + k * barW, bar = M.an.bars[b];
+        const nx = (t) => bx + 15 + (t / tpbar) * (barW - 20);
+        const tight = barW / bar.chords.length < 70;
+        bar.chords.forEach((ch) => {
+          const t = sv('text', { class: 't-chord', x: nx(ch.startTick) - 7, y: 20 }, svg);
+          if (tight) t.style.fontSize = '13px';
+          sv('tspan', {}, t).textContent = prettyAcc(ch.rootName);
+          if (ch.suffix) { const q = sv('tspan', { class: 'q' }, t); q.textContent = prettySuffix(ch.suffix); if (tight) q.style.fontSize = '10.5px'; }
+          if (ch.bassName) sv('tspan', { class: 'q' }, t).textContent = '/' + prettyAcc(ch.bassName);
+        });
+        sv('text', { class: 't-num', x: bx + 3, y: H - 6 }, svg).textContent = String(b + 1);
+        (byBar.get(b) || []).forEach((i) => {
+          const n = line.notes[i];
+          const x = nx(n.tick - b * tpbar), y = TOP + (5 - n.s) * G;
+          const g = sv('g', { class: 'n' + (n.iv === 0 ? ' rt' : ''), 'data-b': b }, svg);
+          const w = n.f > 9 ? 17 : 12;
+          sv('rect', { x: x - w / 2, y: y - 7, width: w, height: 14, rx: 4 }, g);
+          sv('text', { x, y: y + 0.5 }, g).textContent = String(n.f);
+          V.tabEls[i] = g; V.tabRows[i] = row;
+        });
+      }
+      host.append(row);
+    }
+    if (V.note >= 0 && V.tabEls[V.note]) V.tabEls[V.note].classList.add('on');
+    describeLine(line);
+  }
+
+  function describeLine(line) {
+    const what = { arp: 'Arpeggios', triad: 'Triads', scale: 'Scales' }[S.material];
+    const rhythm = { whole: 'whole notes', half: 'half notes', quarter: 'quarter notes', eighth: '8ths', triplet: '8th triplets', sixteenth: '16ths' }[S.subdiv];
+    const turns = { '2': 'up on one chord, down on the next', '-2': 'down on one chord, up on the next' }[String(S.dir)];
+    const how = S.mode === 'connect'
+      ? 'connected through the changes, ' + (turns || 'starting ' + (S.dir > 0 ? 'from the lowest note' : 'from the highest note'))
+      : 'from the ' + ['root', '3rd', '5th', '7th'][S.startTone] + ', '
+        + { '1': 'ascending', '-1': 'descending', '2': 'up on one chord, down on the next', '-2': 'down on one chord, up on the next' }[String(S.dir)];
+    let txt = what + ' in ' + rhythm + ', ' + how;
+    if (S.mode === 'connect' && S.repeat !== 'same' && !P.fresh && V.chorus > 0) txt += ' · time ' + (V.chorus + 1) + ' round';
+    if (!line.notes.length) txt = 'No notes of these chords fall inside this position. Try a wider reach.';
+    $('line-meta').textContent = txt;
+  }
+
+  /* ---------- what is sounding now ---------- */
+
+  function resetView() {
+    if (V.bar >= 0 && V.cells[V.bar]) V.cells[V.bar].classList.remove('cur');
+    if (V.note >= 0 && V.tabEls[V.note]) V.tabEls[V.note].classList.remove('on');
+    V.chorus = P.chorus; V.bar = -1; V.ci = -1; V.note = -1; V.curRow = null;
+    if (FB) { FB.cur.setAttribute('cx', -60); FB.cur.setAttribute('cy', -60); }
+  }
+
+  function nextChord(bar, ci) {
+    const chords = M.an.bars[bar].chords;
+    if (ci + 1 < chords.length) return chords[ci + 1];
+    const nx = bar === M.range.to || bar + 1 >= M.an.bars.length ? M.range.from : bar + 1;
+    return M.an.bars[nx].chords[0];
+  }
+
+  function showChord(bar, ci, label) {
+    const ch = M.an.bars[bar].chords[ci];
+    $('now-label').textContent = label;
+    fillChord($('now-chord'), ch);
+    const ivs = S.material === 'triad' ? ch.triad : S.material === 'scale' ? ch.scale.ivs : ch.arp;
+    $('now-scale').textContent = S.material === 'scale'
+      ? prettyAcc(ch.rootName) + ' ' + prettySuffix(ch.scale.name)
+      : (S.material === 'triad' ? 'Triad' : 'Arpeggio') + ' · fits ' + prettyAcc(ch.rootName) + ' ' + prettySuffix(ch.scale.name);
+    $('now-notes').textContent = ivs.map((iv) => noteName(ch.rootPc + iv)).join('  ');
+    $('now-next').textContent = chordText(nextChord(bar, ci));
+    const posText = S.pos === 0 ? 'open position' : 'position ' + ROMAN[S.pos];
+    $('stage-chord').textContent = chordText(ch);
+    $('stage-sum').textContent = posText + ' · ' + label + ' · next ' + chordText(nextChord(bar, ci));
+    $('dock-chord').textContent = chordText(ch);
+    $('dock-sub').textContent = label + ' · next ' + chordText(nextChord(bar, ci));
+    drawDots(ch);
+  }
+
+  // Not playing: show the bar the playhead is parked on, with its chord, shape and first note.
+  function showCursor(keepTab) {
+    if (!M.total) {
+      $('now-label').textContent = 'No chart'; $('now-chord').textContent = '—';
+      $('now-scale').textContent = ''; $('now-notes').textContent = ''; $('now-next').textContent = '';
+      if (FB) drawDots(null);
+      return;
+    }
+    const nb = M.an.bars.length, bar = barOf(P.tick);
+    const atStart = P.fresh && P.tick === loopStart();
+    if (V.bar >= 0 && V.cells[V.bar]) V.cells[V.bar].classList.remove('cur');
+    if (V.note >= 0 && V.tabEls[V.note]) V.tabEls[V.note].classList.remove('on');
+    V.bar = bar; V.ci = 0; V.note = -1; V.tick = bar * M.an.ticksPerBar; V.chorus = P.chorus;
+    if (!atStart && V.cells[bar]) V.cells[bar].classList.add('cur');
+    const span = M.range.to - M.range.from + 1;
+    showChord(bar, 0, atStart
+      ? 'Ready · ' + (span === 1 ? 'bar ' + (M.range.from + 1) : 'bars ' + (M.range.from + 1) + '–' + (M.range.to + 1))
+      : (P.fresh ? 'Ready' : 'Paused') + ' · bar ' + (bar + 1) + ' of ' + nb);
+    FB.cur.setAttribute('cx', -60); FB.cur.setAttribute('cy', -60);
+    if (keepTab || atStart) return;
+    const L = getLine(P.chorus);
+    if (L !== V.line) renderTab();
+    const idx = L.noteAt[bar * M.an.ticksPerBar];
+    if (idx >= 0 && L.notes[idx].bar === bar) {
+      V.note = idx;
+      const n = L.notes[idx];
+      FB.cur.setAttribute('cx', FB.x(n.f)); FB.cur.setAttribute('cy', FB.y(n.s));
+      const g = V.tabEls[idx];
+      if (g) {
+        g.classList.add('on');
+        if (!S.tabFull && V.tabRows[idx]) $('tab').scrollTo({ top: Math.max(0, V.tabRows[idx].offsetTop - 2), behavior: 'auto' });
+      }
+    }
+  }
+  const showIdle = showCursor;
+
+  function pulse() {
+    const b = $('beat');
+    if (reduceMotion || !b.animate) return;
+    b.animate([{ opacity: 1, transform: 'scale(1.5)' }, { opacity: 0.25, transform: 'scale(1)' }], { duration: 170, easing: 'ease-out' });
+  }
+
+  function showTick(tick, chorus, beat) {
+    if (tick < 0) { if (beat) pulse(); $('now-label').textContent = 'Count-in'; $('dock-sub').textContent = 'Count-in'; return; }
+    if (tick % E.TPB === 0) pulse();
+    if (tick >= M.total) return;
+    const L = getLine(chorus);
+    if (chorus !== V.chorus || L !== V.line) {
+      if (V.note >= 0 && V.tabEls[V.note]) V.tabEls[V.note].classList.remove('on');
+      V.chorus = chorus; V.note = -1;
+      if (L !== V.line) renderTab();
+    }
+    V.tick = tick;
+    const tpbar = M.an.ticksPerBar;
+    const bar = Math.floor(tick / tpbar);
+    const bt = tick - bar * tpbar;
+    const chords = M.an.bars[bar].chords;
+    let ci = 0;
+    for (let i = chords.length - 1; i >= 0; i--) if (bt >= chords[i].startTick) { ci = i; break; }
+    if (bar !== V.bar || ci !== V.ci || $('now-label').textContent === 'Count-in') {
+      if (V.bar >= 0 && V.cells[V.bar]) V.cells[V.bar].classList.remove('cur');
+      V.bar = bar; V.ci = ci;
+      if (V.cells[bar]) V.cells[bar].classList.add('cur');
+      showChord(bar, ci, 'Bar ' + (bar + 1) + ' of ' + M.an.bars.length + (chorus > 0 ? ' · time ' + (chorus + 1) + ' round' : ''));
+    }
+    const idx = L.noteAt[tick];
+    if (idx !== V.note) {
+      if (V.note >= 0 && V.tabEls[V.note]) V.tabEls[V.note].classList.remove('on');
+      V.note = idx;
+      if (idx >= 0) {
+        const n = L.notes[idx];
+        FB.cur.setAttribute('cx', FB.x(n.f)); FB.cur.setAttribute('cy', FB.y(n.s));
+        const g = V.tabEls[idx];
+        if (g) {
+          g.classList.add('on');
+          const row = V.tabRows[idx];
+          if (row !== V.curRow) {
+            V.curRow = row;
+            if (!S.tabFull) $('tab').scrollTo({ top: Math.max(0, row.offsetTop - 2), behavior: reduceMotion ? 'auto' : 'smooth' });
+          }
+        }
+      }
+    }
+  }
+
+  /* ---------- controls ---------- */
+
+  function syncControls() {
+    if (S.material === 'triad' && S.startTone === 3) S.startTone = 0;
+    document.querySelectorAll('.seg').forEach((seg) => {
+      const key = seg.dataset.key;
+      seg.querySelectorAll('button').forEach((b) => {
+        b.setAttribute('aria-checked', String(String(S[key]) === b.dataset.val));
+        let off = false;
+        if (key === 'startTone') off = S.mode === 'connect' || (S.material === 'triad' && b.dataset.val === '3');
+        if (key === 'repeat') off = S.mode !== 'connect'; // a line that restarts on each chord is the same every time anyway
+        b.disabled = off;
+      });
+    });
+    $('l-dir').textContent = S.mode === 'connect' && Math.abs(S.dir) === 1 ? 'Start going' : 'Direction';
+    $('l-repeat').textContent = S.mode === 'connect' ? 'Each time round' : 'Each time round · for connected lines only';
+    $('tempo').value = S.tempo; $('tempo-num').value = S.tempo;
+    $('countin').checked = !!S.countIn; $('click24').checked = !!S.click24; $('swing').checked = !!S.swing;
+    $('tab-full').checked = !!S.tabFull;
+    $('trainer-on').checked = S.trainer.on;
+    $('trainer-from').value = S.trainer.from; $('trainer-to').value = S.trainer.to; $('trainer-step').value = S.trainer.step;
+    $('trainer').classList.toggle('off', !S.trainer.on);
+    trainerStatus();
+    ['click', 'chords', 'bass', 'line'].forEach((k) => { $('vol-' + k).value = Math.round(S.vol[k] * 100); });
+    const hi = S.pos + S.span - 1;
+    $('pos-out').textContent = (S.pos === 0 ? 'Open' : 'Pos. ' + ROMAN[S.pos]) + ' · frets ' + S.pos + '–' + hi;
+    $('pos-down').disabled = S.pos <= 0; $('pos-up').disabled = S.pos >= MAX_POS;
+    soundSummary();
+    fillTemplates();
+  }
+
+  function soundSummary() {
+    $('sound-sum').textContent = [S.countIn ? 'Count-in' : 'No count-in', S.click24 ? 'Click on 2 and 4' : '', S.swing ? 'Swing' : '']
+      .filter(Boolean).join(' · ');
+  }
+
+  function fillSongSelect() {
+    const sel = $('song');
+    sel.textContent = '';
+    const g1 = el('optgroup'); g1.label = 'Standards';
+    E.SONGS.slice().sort((a, b) => a.title.replace(/^The /, '').localeCompare(b.title.replace(/^The /, '')))
+      .forEach((s) => { const o = el('option', null, s.title); o.value = s.id; g1.append(o); });
+    sel.append(g1);
+    if (S.custom.length) {
+      const g2 = el('optgroup'); g2.label = 'My charts';
+      S.custom.forEach((s) => { const o = el('option', null, s.title); o.value = s.id; g2.append(o); });
+      sel.append(g2);
+    }
+    sel.value = S.songId;
+  }
+
+  function fillKeySelect() {
+    const sel = $('key');
+    sel.textContent = '';
+    for (let t = 0; t < 12; t++) {
+      const o = el('option', null, prettyAcc(E.keyNameFor(currentSong(), t).replace(/m$/, '')) + (/m$/.test(E.keyNameFor(currentSong(), t)) ? 'm' : '') + (t === 0 ? ' · original' : ''));
+      o.value = String(t);
+      sel.append(o);
+    }
+    sel.value = String(S.transpose);
+  }
+
+  // full: the song, key or chart changed. Otherwise only how the line is built.
+  function refresh(full) {
+    if (full) {
+      buildModel();
+      P.tick = M.total ? loopStart() : 0; P.countIn = 0;
+      if (!P.playing) { P.fresh = true; P.chorus = 0; P.base = 0; }
+      fillKeySelect();
+      renderChart();
+    }
+    P.lines.clear(); P.base = P.chorus; P.queue.length = 0;
+    if (P.tick >= M.total) P.tick = M.total ? loopStart() : 0;
+    if (T.on) { T.scorer.clear(); T.loop = null; }
+    resetView();
+    syncControls();
+    drawFretboard();
+    renderTab();
+    if (!M.total && P.playing) stop();
+    if (!P.playing) showCursor();
+    else if (M.total) drawDots(M.an.bars[barOf(P.tick)].chords[0]);
+    setPlayUI();
+    saveState();
+  }
+
+  /* ---------- exercises: save, load, share ---------- */
+
+  const EX_FIELDS = ['transpose', 'tempo', 'swing', 'click24', 'countIn', 'material', 'mode', 'startTone', 'dir', 'subdiv', 'pos', 'span', 'repeat'];
+  const newExId = () => 'ex_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const num = (v, lo, hi, d) => (Number.isFinite(+v) ? clamp(Math.round(+v), lo, hi) : d);
+  const oneOf = (v, list, d) => (list.includes(v) ? v : d);
+
+  // Everything that comes from storage, the account or a pasted code passes through here.
+  function normalizeEx(r) {
+    if (!r || typeof r !== 'object') return null;
+    const ex = {
+      kind: 'exercise', v: 1,
+      id: typeof r.id === 'string' && /^[A-Za-z0-9_]{3,40}$/.test(r.id) ? r.id : newExId(),
+      name: String(r.name || 'Untitled exercise').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Untitled exercise',
+      updatedAt: Number.isFinite(+r.updatedAt) ? +r.updatedAt : Date.now(),
+    };
+    if (r.song && typeof r.song === 'object') {
+      const chart = String(r.song.chart || '').slice(0, 8000);
+      const key = String(r.song.key || 'C').trim().slice(0, 6);
+      const parsed = E.parseChart(chart);
+      if (parsed.errors.length || !parsed.bars.length || !E.parseNoteName(key)) return null;
+      ex.song = { title: String(r.song.title || 'Untitled').trim().slice(0, 80) || 'Untitled', key, beatsPerBar: +r.song.beatsPerBar === 3 ? 3 : 4, chart };
+    } else if (typeof r.songId === 'string' && r.songId) ex.songId = r.songId.slice(0, 60);
+    else return null;
+    ex.transpose = num(r.transpose, 0, 11, 0);
+    ex.tempo = num(r.tempo, 40, 260, 96);
+    ex.swing = !!r.swing; ex.click24 = !!r.click24; ex.countIn = r.countIn !== false;
+    ex.material = oneOf(r.material, ['arp', 'triad', 'scale'], 'arp');
+    ex.mode = oneOf(r.mode, ['restart', 'connect'], 'restart');
+    ex.startTone = num(r.startTone, 0, 3, 0);
+    ex.dir = [1, -1, 2, -2].includes(+r.dir) ? +r.dir : 1;
+    ex.subdiv = oneOf(r.subdiv, ['whole', 'half', 'quarter', 'eighth', 'triplet', 'sixteenth'], 'eighth');
+    ex.pos = num(r.pos, 0, MAX_POS, 5);
+    ex.repeat = oneOf(r.repeat, ['continue', 'same'], 'continue');
+    ex.span = oneOf(+r.span, [4, 5, 6], 5);
+    const lp = r.loop;
+    ex.loop = lp && Number.isFinite(+lp.from) && Number.isFinite(+lp.to) && +lp.from >= 0 && +lp.to >= +lp.from
+      ? { from: Math.round(+lp.from), to: Math.round(+lp.to) } : null;
+    const t = r.trainer && typeof r.trainer === 'object' ? r.trainer : {};
+    ex.trainer = { on: !!t.on, from: num(t.from, 40, 260, 80), to: num(t.to, 40, 260, 140), step: num(t.step, 1, 40, 5) };
+    return ex;
+  }
+
+  function captureExercise(name, id) {
+    const song = currentSong();
+    const raw = { id, name, updatedAt: Date.now(), loop: S.loop, trainer: S.trainer };
+    EX_FIELDS.forEach((k) => { raw[k] = S[k]; });
+    if (song.custom) raw.song = { title: song.title, key: song.key, beatsPerBar: song.beatsPerBar, chart: song.chart };
+    else raw.songId = song.id;
+    return normalizeEx(raw);
+  }
+
+  function applyExercise(ex) {
+    let songId = ex.songId;
+    if (ex.song) {
+      let mine = S.custom.find((c) => c.title === ex.song.title && c.chart === ex.song.chart && c.key === ex.song.key);
+      if (!mine) {
+        mine = Object.assign({ id: 'my-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), custom: true }, ex.song);
+        S.custom.push(mine);
+      }
+      songId = mine.id;
+    } else if (!E.SONGS.some((s) => s.id === songId)) {
+      exMsg('"' + ex.name + '" uses a tune this page does not have.', true);
+      return false;
+    }
+    stop();
+    EX_FIELDS.forEach((k) => { S[k] = ex[k]; });
+    S.songId = songId;
+    S.loop = ex.loop ? { from: ex.loop.from, to: ex.loop.to } : null;
+    S.trainer = Object.assign({}, ex.trainer);
+    if (S.trainer.on) S.tempo = S.trainer.from;
+    sanitize();
+    fillSongSelect();
+    refresh(true);
+    if (!$('editor').hidden) fillEditor();
+    return true;
+  }
+
+  const b64 = {
+    enc(str) { let bin = ''; new TextEncoder().encode(str).forEach((c) => { bin += String.fromCharCode(c); }); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
+    dec(code) { const bin = atob(code.replace(/-/g, '+').replace(/_/g, '/')); return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))); },
+  };
+  function encodeEx(ex) {
+    const o = Object.assign({}, ex);
+    delete o.id; delete o.updatedAt; delete o.kind;
+    return 'CT1.' + b64.enc(JSON.stringify(o));
+  }
+  function decodeEx(text) {
+    const m = /CT1\.([A-Za-z0-9_-]+)/.exec(String(text || ''));
+    if (!m) return null;
+    try { const raw = JSON.parse(b64.dec(m[1])); delete raw.id; return normalizeEx(raw); } catch (e) { return null; }
+  }
+
+  function exMsg(text, bad) { const m = $('ex-msg'); m.textContent = text || ''; m.classList.toggle('bad', !!bad); }
+
+  function renderExercises() {
+    const sel = $('ex-select');
+    sel.textContent = '';
+    const n = S.exercises.length;
+    const first = el('option', null, n ? 'Choose one of ' + n + ' saved…' : 'Nothing saved yet');
+    first.value = '';
+    sel.append(first);
+    S.exercises.slice().sort((a, b) => a.name.localeCompare(b.name)).forEach((ex) => {
+      const o = el('option', null, ex.name);
+      o.value = ex.id;
+      sel.append(o);
+    });
+    sel.value = S.exCurrent || '';
+    sel.disabled = !n;
+    $('ex-delete').hidden = !S.exCurrent;
+    const cur = S.exercises.find((x) => x.id === S.exCurrent);
+    $('ex-current').textContent = cur ? cur.name : '';
+    $('ex-sum').textContent = n ? n + ' saved' : 'none saved yet';
+    $('ex-where').textContent = 'An exercise keeps everything: the tune, key, looped bars, tempo, speed trainer, position and pattern. '
+      + (Cloud.ok ? 'Yours are saved to your Claude account and follow you across devices.' : 'Yours are saved in this browser.');
+  }
+
+  // Optional account storage. Without it everything still works from this browser's storage.
+  const Cloud = { col: null, ok: false };
+  const withTimeout = (p, ms) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+  async function cloudPut(ex) {
+    if (!Cloud.ok) return;
+    try { await Cloud.col.doc(ex.id).set(JSON.parse(JSON.stringify(ex))); }
+    catch (e) { Cloud.ok = false; renderExercises(); }
+  }
+  async function cloudDelete(id) {
+    if (Cloud.ok) {
+      try { await Cloud.col.doc(id).delete(); return; } catch (e) { Cloud.ok = false; renderExercises(); }
+    }
+    S.exGone.push(id); S.exGone = S.exGone.slice(-200); saveState();
+  }
+  async function cloudInit() {
+    try {
+      if (!window.claude || typeof window.claude.use !== 'function') return;
+      const db = await window.claude.use('db');
+      const user = await window.claude.use('user');
+      if (!db || !user) return;
+      const uid = await user.id();
+      if (!uid) return;
+      Cloud.col = db.collection('data/users/' + uid);
+      const snap = await withTimeout(Cloud.col.get(), 10000);
+      Cloud.ok = true;
+      const remote = new Map();
+      snap.docs.forEach((d) => {
+        const body = d.exists ? d.data() : null;
+        const norm = body && body.kind === 'exercise' ? normalizeEx : body && body.kind === 'template' ? normalizeTpl : null;
+        if (!norm) return;
+        const item = norm(Object.assign({}, body, { id: d.id }));
+        if (item) remote.set(item.id, item);
+      });
+      const gone = new Set(S.exGone);
+      S.exGone = [];
+      for (const [id, ex] of remote) {
+        if (gone.has(id)) { await cloudDelete(id); continue; }
+        const list = ex.kind === 'template' ? S.templates : S.exercises;
+        const i = list.findIndex((e) => e.id === id);
+        if (i < 0) list.push(ex);
+        else if (ex.updatedAt > list[i].updatedAt) list[i] = ex;
+      }
+      for (const ex of S.exercises.concat(S.templates)) {
+        const r = remote.get(ex.id);
+        if (!r || r.updatedAt < ex.updatedAt) await cloudPut(ex);
+      }
+      saveState();
+    } catch (e) { Cloud.ok = false; }
+    renderExercises();
+    fillTemplates();
+  }
+
+  function wireExercises() {
+    $('ex-select').addEventListener('change', (e) => {
+      const ex = S.exercises.find((x) => x.id === e.target.value);
+      if (!ex) { S.exCurrent = null; renderExercises(); saveState(); return; }
+      if (!applyExercise(ex)) { renderExercises(); return; }
+      S.exCurrent = ex.id; $('ex-name').value = ex.name;
+      exMsg('Loaded "' + ex.name + '".');
+      renderExercises(); saveState();
+    });
+    $('ex-save').addEventListener('click', () => {
+      const name = $('ex-name').value.replace(/\s+/g, ' ').trim();
+      if (!name) { exMsg('Give the exercise a name first.', true); $('ex-name').focus(); return; }
+      const old = S.exercises.find((x) => x.name.toLowerCase() === name.toLowerCase());
+      const ex = captureExercise(name, old ? old.id : newExId());
+      if (!ex) { exMsg('This setup cannot be saved. Check the chart in the editor.', true); return; }
+      if (old) S.exercises[S.exercises.indexOf(old)] = ex; else S.exercises.push(ex);
+      S.exCurrent = ex.id;
+      exMsg(old ? 'Updated "' + ex.name + '".' : 'Saved "' + ex.name + '".');
+      renderExercises(); saveState();
+      cloudPut(ex);
+    });
+    $('ex-delete').addEventListener('click', () => {
+      const ex = S.exercises.find((x) => x.id === S.exCurrent);
+      if (!ex) return;
+      S.exercises = S.exercises.filter((x) => x.id !== ex.id);
+      S.exCurrent = null;
+      exMsg('Deleted "' + ex.name + '".');
+      renderExercises(); saveState();
+      cloudDelete(ex.id);
+    });
+    $('ex-copy').addEventListener('click', () => {
+      const name = $('ex-name').value.replace(/\s+/g, ' ').trim() || M.song.title + ' exercise';
+      const ex = captureExercise(name, newExId());
+      if (!ex) { exMsg('This setup cannot be shared. Check the chart in the editor.', true); return; }
+      const code = encodeEx(ex);
+      const manual = () => {
+        $('ex-code').value = code; $('ex-code').focus(); $('ex-code').select();
+        exMsg('Copying is blocked here. The code is in the box below, selected, ready to copy.', true);
+      };
+      const done = () => exMsg('Code for "' + ex.name + '" copied. Send it to anyone; they paste it under "Open code".');
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(done, manual);
+        else manual();
+      } catch (e) { manual(); }
+    });
+    const openCode = () => {
+      const ex = decodeEx($('ex-code').value);
+      if (!ex) { exMsg('That is not a Changes Trainer code. It starts with "CT1." and has no spaces.', true); return; }
+      if (!applyExercise(ex)) return;
+      const same = S.exercises.find((x) => x.name.toLowerCase() === ex.name.toLowerCase());
+      if (same) { ex.id = same.id; S.exercises[S.exercises.indexOf(same)] = ex; } else S.exercises.push(ex);
+      ex.updatedAt = Date.now();
+      S.exCurrent = ex.id; $('ex-name').value = ex.name; $('ex-code').value = '';
+      exMsg('Opened "' + ex.name + '" and added it to your saved exercises.');
+      renderExercises(); saveState();
+      cloudPut(ex);
+    };
+    $('ex-open').addEventListener('click', openCode);
+    $('ex-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); openCode(); } });
+    $('ex-name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); $('ex-save').click(); } });
+  }
+
+  /* ---------- test mode: listen through the microphone and score the line ---------- */
+
+  const T = { on: false, stream: null, src: null, an: null, buf: null, timer: 0, scorer: null, simBus: null, loop: null, history: [], frames: 0, calibrating: false };
+  const defaultLatency = () => { const c = A.ctx; return Math.min(0.4, ((c && (c.outputLatency || c.baseLatency)) || 0.02) + 0.03); };
+  const micLatency = () => (S.micLatency != null ? S.micLatency / 1000 : defaultLatency());
+
+  function testMsg(text, bad) { const m = $('test-msg'); m.textContent = text; m.classList.toggle('bad', !!bad); }
+
+  function resetScore() {
+    T.loop = null; T.history = [];
+    V.tabEls.forEach((g) => { if (g) g.classList.remove('ok', 'off', 'bad'); });
+    if (T.on) { T.scorer.clear(); paintScore(); }
+  }
+
+  const pctOf = (L) => (L.total ? Math.round((100 * (L.ok + 0.5 * L.off)) / L.total) : 0);
+
+  function paintScore() {
+    const L = T.loop;
+    $('score-pct').textContent = L && L.total ? pctOf(L) + '%' : '–';
+    let txt = 'Play to get a score.';
+    if (L && L.total) {
+      const bad = L.wrong + L.missed;
+      txt = (L.ok + L.off) + ' of ' + L.total + ' notes right · ' + L.ok + ' on time';
+      if (L.off) txt += ' · ' + L.off + ' early or late';
+      if (bad) txt += ' · ' + bad + ' wrong or missed';
+      if (L.n >= 4) {
+        const ms = Math.round((L.sum / L.n) * 1000);
+        txt += Math.abs(ms) < 12 ? ' · timing centred' : ' · ' + Math.abs(ms) + ' ms ' + (ms > 0 ? 'late' : 'early') + ' on average';
+      }
+    }
+    $('score-detail').textContent = txt;
+    $('score-history').textContent = T.history.length ? 'Loops before this one: ' + T.history.map((h) => pctOf(h) + '%').join(' · ') : '';
+    $('test-sum').textContent = !T.on ? 'Off' : L && L.total ? pctOf(L) + '% this loop' : 'Listening';
+  }
+
+  function applyVerdict(v) {
+    if (!T.loop || T.loop.chorus !== v.chorus) {
+      if (T.loop && T.loop.total) T.history = T.history.concat(T.loop).slice(-6);
+      T.loop = { chorus: v.chorus, total: 0, ok: 0, off: 0, wrong: 0, missed: 0, sum: 0, n: 0 };
+    }
+    const L = T.loop;
+    L.total++; L[v.result]++;
+    if (v.offset != null) { L.sum += v.offset; L.n++; }
+    if (P.lines.get(v.chorus) === V.line) {
+      const g = V.tabEls[v.idx];
+      if (g) { g.classList.remove('ok', 'off', 'bad'); g.classList.add(v.result === 'ok' ? 'ok' : v.result === 'off' ? 'off' : 'bad'); }
+    }
+  }
+
+  function listen() {
+    const ctx = A.ctx;
+    T.an.getFloatTimeDomainData(T.buf);
+    const r = E.detectPitch(T.buf, ctx.sampleRate);
+    const now = ctx.currentTime;
+    const midi = T.scorer.pushFrame(now, r);
+    if (++T.frames % 5 === 0) {
+      const db = 20 * Math.log10(Math.max(r.rms, 1e-5));
+      $('mic-level').style.width = clamp(((db + 60) / 60) * 100, 0, 100).toFixed(0) + '%';
+      $('mic-note').textContent = midi == null ? '–' : prettyAcc(M.an.spell(midi % 12)) + (Math.floor(midi / 12) - 1);
+    }
+    const verdicts = T.scorer.advance(now);
+    if (verdicts.length) { verdicts.forEach(applyVerdict); paintScore(); }
+  }
+
+  async function testOn() {
+    if (T.on) return true;
+    const refuse = (text) => { $('test-on').checked = false; testMsg(text, true); return false; };
+    if (!A.init()) return refuse('This browser has no Web Audio, so test mode cannot run.');
+    try { await A.ctx.resume(); } catch (e) { /* resumes on Play */ }
+    const ctx = A.ctx;
+    const an = ctx.createAnalyser();
+    an.fftSize = 2048; an.smoothingTimeConstant = 0;
+    if (window.__ctSim) { T.simBus = ctx.createGain(); T.simBus.connect(an); } // self-test: a scripted player instead of a microphone
+    else {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return refuse('This page cannot reach a microphone here. Open the standalone copy of the trainer in a browser tab to use test mode.');
+      try {
+        T.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+      } catch (e) {
+        return refuse('The microphone is blocked here. Pages inside Claude never get it: open the standalone copy of the trainer in a browser tab. If you are already there, allow the microphone for this page and tick the box again.');
+      }
+      T.src = ctx.createMediaStreamSource(T.stream);
+      T.src.connect(an);
+    }
+    T.an = an; T.buf = new Float32Array(an.fftSize);
+    T.scorer = E.createScorer({ latency: micLatency() });
+    T.on = true; T.loop = null; T.history = [];
+    $('mic-latency').value = Math.round(micLatency() * 1000);
+    $('score').hidden = false;
+    testMsg('Listening. Wear headphones so the microphone hears only your guitar. The guide line is silent while test mode is on.');
+    paintScore();
+    T.timer = setInterval(listen, 12);
+    return true;
+  }
+
+  function testOff() {
+    if (!T.on) return;
+    clearInterval(T.timer);
+    if (T.stream) T.stream.getTracks().forEach((t) => t.stop());
+    if (T.src) T.src.disconnect();
+    if (T.simBus) T.simBus.disconnect();
+    T.on = false; T.stream = null; T.src = null; T.simBus = null; T.an = null;
+    $('score').hidden = true;
+    $('mic-level').style.width = '0'; $('mic-note').textContent = '–';
+    V.tabEls.forEach((g) => { if (g) g.classList.remove('ok', 'off', 'bad'); });
+    testMsg('Wear headphones so the microphone hears only your guitar. The guide line is silent while test mode is on.');
+    paintScore();
+  }
+
+  function simTone(pitch, t, len) {
+    const c = A.ctx, o = c.createOscillator(), lp = c.createBiquadFilter(), g = c.createGain();
+    o.type = 'sawtooth'; o.frequency.value = A.hz(pitch);
+    lp.type = 'lowpass'; lp.frequency.value = 3000;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.5, t + 0.004);
+    g.gain.exponentialRampToValueAtTime(0.0005, t + (len || 0.45));
+    o.connect(lp); lp.connect(g); g.connect(T.simBus);
+    o.start(t); o.stop(t + (len || 0.45) + 0.05);
+  }
+  function simNote(i, time, pitch) {
+    const sim = window.__ctSim;
+    if (sim.skipEvery && i % sim.skipEvery === sim.skipEvery - 1) return;
+    const wrong = sim.wrongEvery && i % sim.wrongEvery === sim.wrongEvery - 1;
+    const late = sim.lateEvery && i % sim.lateEvery === sim.lateEvery - 1;
+    simTone(pitch + (wrong ? 2 : 0), time + (sim.offset || 0) + (late ? sim.lateBy || 0.11 : 0));
+  }
+
+  // Eight clicks, one note on each: the middle gap between click and note becomes the timing offset.
+  function calibrate() {
+    if (T.calibrating) return;
+    if (!T.on) { testMsg('Turn test mode on first, then calibrate.', true); return; }
+    pause();
+    const ctx = A.ctx, beat = 60 / 84, lead = 4, count = 8, t0 = ctx.currentTime + 0.3;
+    T.calibrating = true;
+    A.open();
+    for (let k = 0; k < lead + count; k++) {
+      A.click(t0 + k * beat, k === 0 || k === lead);
+      if (T.simBus && k >= lead) simTone(52, t0 + k * beat + (window.__ctSim.calOffset || 0), 0.3);
+    }
+    testMsg('Four clicks to get ready, then play any one note on each of the next eight clicks.');
+    setTimeout(() => {
+      T.calibrating = false;
+      if (!T.on) return;
+      const gaps = [];
+      for (let k = lead; k < lead + count; k++) {
+        const c = t0 + k * beat;
+        const ev = T.scorer.eventsBetween(c - 0.1, c + 0.4).sort((x, y) => Math.abs(x.t - c) - Math.abs(y.t - c))[0];
+        if (ev) gaps.push(ev.t - c);
+      }
+      if (gaps.length < 5) { testMsg('Heard only ' + gaps.length + ' of the 8 notes, so nothing was changed. Check the level meter moves when you play, then calibrate again.', true); return; }
+      gaps.sort((x, y) => x - y);
+      S.micLatency = clamp(Math.round((gaps[Math.floor(gaps.length / 2)] - 0.02) * 1000), 0, 400);
+      $('mic-latency').value = S.micLatency;
+      T.scorer.setLatency(micLatency());
+      saveState();
+      testMsg('Timing offset set to ' + S.micLatency + ' ms from ' + gaps.length + ' notes.');
+    }, (0.3 + (lead + count) * beat + 0.5) * 1000);
+  }
+
+  function wireTest() {
+    $('test-on').addEventListener('change', (e) => { if (e.target.checked) testOn(); else testOff(); });
+    $('mic-latency').addEventListener('change', (e) => {
+      S.micLatency = clamp(Math.round(+e.target.value) || 0, 0, 400);
+      e.target.value = S.micLatency;
+      if (T.on) T.scorer.setLatency(micLatency());
+      saveState();
+    });
+    $('mic-cal').addEventListener('click', calibrate);
+    if (S.micLatency != null) $('mic-latency').value = S.micLatency;
+  }
+
+  /* ---------- pattern templates: the five pattern settings, for any tune ---------- */
+
+  const TPL_FIELDS = ['material', 'mode', 'startTone', 'dir', 'subdiv'];
+  const STARTERS = [
+    { id: 'tp_s1', name: 'Arpeggios up from the root, 8ths', material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth' },
+    { id: 'tp_s2', name: 'Arpeggios up from the 3rd, 8ths', material: 'arp', mode: 'restart', startTone: 1, dir: 1, subdiv: 'eighth' },
+    { id: 'tp_s3', name: 'Arpeggios down from the 7th, 8ths', material: 'arp', mode: 'restart', startTone: 3, dir: -1, subdiv: 'eighth' },
+    { id: 'tp_s8', name: 'Arpeggios from the root, up then down, 8ths', material: 'arp', mode: 'restart', startTone: 0, dir: 2, subdiv: 'eighth' },
+    { id: 'tp_s4', name: 'Connected arpeggios, 8ths', material: 'arp', mode: 'connect', startTone: 0, dir: 1, subdiv: 'eighth' },
+    { id: 'tp_s9', name: 'Connected arpeggios, turning on every chord, 8ths', material: 'arp', mode: 'connect', startTone: 0, dir: 2, subdiv: 'eighth' },
+    { id: 'tp_s5', name: 'Connected scales, 8ths', material: 'scale', mode: 'connect', startTone: 0, dir: 1, subdiv: 'eighth' },
+    { id: 'tp_s6', name: 'Guide tones: the 3rd of each chord, whole notes', material: 'arp', mode: 'restart', startTone: 1, dir: 1, subdiv: 'whole' },
+    { id: 'tp_s7', name: 'Triads up from the root, quarter notes', material: 'triad', mode: 'restart', startTone: 0, dir: 1, subdiv: 'quarter' },
+  ];
+
+  function normalizeTpl(r) {
+    if (!r || typeof r !== 'object') return null;
+    return {
+      kind: 'template', v: 1,
+      id: typeof r.id === 'string' && /^[A-Za-z0-9_]{3,40}$/.test(r.id) ? r.id : 'tp_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      name: String(r.name || 'Untitled pattern').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Untitled pattern',
+      updatedAt: Number.isFinite(+r.updatedAt) ? +r.updatedAt : Date.now(),
+      material: oneOf(r.material, ['arp', 'triad', 'scale'], 'arp'),
+      mode: oneOf(r.mode, ['restart', 'connect'], 'restart'),
+      startTone: num(r.startTone, 0, 3, 0),
+      dir: [1, -1, 2, -2].includes(+r.dir) ? +r.dir : 1,
+      subdiv: oneOf(r.subdiv, ['whole', 'half', 'quarter', 'eighth', 'triplet', 'sixteenth'], 'eighth'),
+    };
+  }
+
+  // The starting note only matters when the line restarts on each chord.
+  const tplMatches = (t) => TPL_FIELDS.every((k) => (k === 'startTone' && S.mode === 'connect') || t[k] === S[k]);
+  const currentTemplate = () => S.templates.find(tplMatches) || STARTERS.find(tplMatches) || null;
+
+  function fillTemplates() {
+    const sel = $('tpl-select');
+    sel.textContent = '';
+    const cur = currentTemplate();
+    if (!cur) { const o = el('option', null, 'Your own pattern (not saved)'); o.value = ''; sel.append(o); }
+    const group = (label, list) => {
+      if (!list.length) return;
+      const g = el('optgroup'); g.label = label;
+      list.forEach((t) => { const o = el('option', null, t.name); o.value = t.id; g.append(o); });
+      sel.append(g);
+    };
+    group('My templates', S.templates.slice().sort((x, y) => x.name.localeCompare(y.name)));
+    group('Starter templates', STARTERS);
+    sel.value = cur ? cur.id : '';
+    $('tpl-delete').hidden = !(cur && S.templates.includes(cur));
+    $('pattern-sum').textContent = cur ? cur.name : 'Your own pattern';
+  }
+
+  function tplMsg(text) { $('tpl-msg').textContent = text || ''; }
+
+  function wireTemplates() {
+    const box = $('tpl-new');
+    const close = () => { box.hidden = true; $('tpl-name').value = ''; };
+    $('tpl-select').addEventListener('change', (e) => {
+      const t = S.templates.concat(STARTERS).find((x) => x.id === e.target.value);
+      if (!t) return;
+      TPL_FIELDS.forEach((k) => { S[k] = t[k]; });
+      tplMsg('');
+      refresh(false);
+    });
+    $('tpl-save-open').addEventListener('click', () => { box.hidden = false; tplMsg(''); $('tpl-name').focus(); });
+    $('tpl-cancel').addEventListener('click', close);
+    const save = () => {
+      const name = $('tpl-name').value.replace(/\s+/g, ' ').trim();
+      if (!name) { tplMsg('Give the template a name first.'); $('tpl-name').focus(); return; }
+      const old = S.templates.find((x) => x.name.toLowerCase() === name.toLowerCase());
+      const raw = { id: old ? old.id : undefined, name, updatedAt: Date.now() };
+      TPL_FIELDS.forEach((k) => { raw[k] = S[k]; });
+      const t = normalizeTpl(raw);
+      if (old) S.templates[S.templates.indexOf(old)] = t; else S.templates.push(t);
+      close();
+      tplMsg(old ? 'Updated "' + t.name + '".' : 'Saved "' + t.name + '". It is in the list for every tune.');
+      fillTemplates(); saveState();
+      cloudPut(t);
+    };
+    $('tpl-save').addEventListener('click', save);
+    $('tpl-name').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); save(); }
+      else if (e.key === 'Escape') { e.preventDefault(); close(); }
+    });
+    $('tpl-delete').addEventListener('click', () => {
+      const t = currentTemplate();
+      if (!t || !S.templates.includes(t)) return;
+      S.templates = S.templates.filter((x) => x.id !== t.id);
+      tplMsg('Deleted "' + t.name + '".');
+      fillTemplates(); saveState();
+      cloudDelete(t.id);
+    });
+  }
+
+  /* ---------- editor ---------- */
+
+  let editingId = null;
+  function edMsg(text, bad) { const m = $('ed-msg'); m.textContent = text || ''; m.classList.toggle('bad', !!bad); }
+
+  function fillEditor() {
+    const s = currentSong();
+    $('ed-title').value = s.title; $('ed-key').value = s.key;
+    $('ed-time').value = String(s.beatsPerBar || 4); $('ed-chart').value = s.chart;
+    editingId = s.custom ? s.id : null;
+    $('ed-delete').hidden = !s.custom;
+    $('ed-save').textContent = s.custom ? 'Save changes' : 'Save as my chart';
+    edMsg(s.custom ? '' : 'Built-in tune. Saving keeps your version under My charts.');
+  }
+
+  function saveChart() {
+    let title = $('ed-title').value.trim() || 'Untitled';
+    const key = $('ed-key').value.trim() || 'C';
+    if (!E.parseNoteName(key)) return edMsg('Key should look like C, F#, Bb or Gm.', true);
+    const chart = $('ed-chart').value;
+    const parsed = E.parseChart(chart);
+    if (parsed.errors.length) return edMsg(parsed.errors.slice(0, 3).join(' '), true);
+    if (!parsed.bars.length) return edMsg('Add at least one bar of chords.', true);
+    let song = editingId ? S.custom.find((c) => c.id === editingId) : null;
+    if (!song) { song = { id: 'my-' + Date.now().toString(36), custom: true }; S.custom.push(song); }
+    if (E.SONGS.some((b) => b.title === title)) title += ' (mine)';
+    Object.assign(song, { title, key, beatsPerBar: Number($('ed-time').value) || 4, chart });
+    S.songId = song.id; S.transpose = 0; S.loop = null;
+    fillSongSelect();
+    refresh(true);
+    fillEditor();
+    edMsg('Saved, ' + parsed.bars.length + ' bars.');
+  }
+
+  /* ---------- wiring ---------- */
+
+  function wire() {
+    $('play').addEventListener('click', () => (P.playing ? pause() : play()));
+    $('stop').addEventListener('click', stop);
+    $('play-mini').addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (P.playing) pause(); else play(); });
+    $('prev-bar').addEventListener('click', () => stepBar(-1));
+    $('next-bar').addEventListener('click', () => stepBar(1));
+
+    $('song').addEventListener('change', (e) => {
+      S.songId = e.target.value; S.transpose = 0; S.loop = null;
+      refresh(true);
+      if (!$('editor').hidden) fillEditor();
+    });
+    $('key').addEventListener('change', (e) => { S.transpose = Number(e.target.value) || 0; refresh(true); });
+
+    $('edit-toggle').addEventListener('click', () => {
+      const ed = $('editor');
+      ed.hidden = !ed.hidden;
+      $('edit-toggle').setAttribute('aria-expanded', String(!ed.hidden));
+      $('edit-toggle').textContent = ed.hidden ? 'Edit chart' : 'Close editor';
+      if (!ed.hidden) fillEditor();
+    });
+    $('ed-save').addEventListener('click', saveChart);
+    $('ed-new').addEventListener('click', () => {
+      editingId = null;
+      $('ed-title').value = ''; $('ed-key').value = 'C'; $('ed-time').value = '4'; $('ed-chart').value = '';
+      $('ed-delete').hidden = true; $('ed-save').textContent = 'Save as my chart';
+      edMsg('Type the changes, then save.');
+      $('ed-title').focus();
+    });
+    $('ed-delete').addEventListener('click', () => {
+      if (!editingId) return;
+      S.custom = S.custom.filter((c) => c.id !== editingId);
+      S.songId = DEFAULTS.songId; S.transpose = 0; S.loop = null;
+      fillSongSelect(); refresh(true); fillEditor();
+      edMsg('Chart deleted.');
+    });
+
+    const setTempo = (v) => { S.tempo = clamp(Math.round(+v) || S.tempo, 40, 260); showTempo(); trainerStatus(); saveState(); };
+    $('tempo').addEventListener('input', (e) => setTempo(e.target.value));
+    $('tempo-num').addEventListener('change', (e) => setTempo(e.target.value));
+    $('trainer-on').addEventListener('change', (e) => {
+      S.trainer.on = e.target.checked;
+      if (S.trainer.on && !P.playing) { S.tempo = S.trainer.from; showTempo(); }
+      $('trainer').classList.toggle('off', !S.trainer.on);
+      trainerStatus(); saveState();
+    });
+    [['trainer-from', 'from', 40, 260], ['trainer-to', 'to', 40, 260], ['trainer-step', 'step', 1, 40]].forEach(([id, key, lo, hi]) => {
+      $(id).addEventListener('change', (e) => {
+        S.trainer[key] = clamp(Math.round(+e.target.value) || S.trainer[key], lo, hi);
+        e.target.value = S.trainer[key];
+        if (key === 'from' && S.trainer.on && !P.playing) { S.tempo = S.trainer.from; showTempo(); }
+        trainerStatus(); saveState();
+      });
+    });
+    [['countin', 'countIn'], ['click24', 'click24'], ['swing', 'swing']].forEach(([id, key]) => {
+      $(id).addEventListener('change', (e) => { S[key] = e.target.checked; soundSummary(); saveState(); });
+    });
+    ['click', 'chords', 'bass', 'line'].forEach((k) => {
+      $('vol-' + k).addEventListener('input', (e) => { S.vol[k] = Number(e.target.value) / 100; A.setVol(k, S.vol[k]); saveState(); });
+    });
+
+    document.querySelectorAll('.seg').forEach((seg) => {
+      seg.addEventListener('click', (e) => {
+        const b = e.target.closest('button');
+        if (!b || b.disabled) return;
+        const key = seg.dataset.key;
+        S[key] = seg.dataset.num ? Number(b.dataset.val) : b.dataset.val;
+        if (key === 'repeat') { dropFutureLines(); syncControls(); describeLine(V.line || getLine(V.chorus)); saveState(); return; }
+        if (key === 'labels') { syncControls(); if (V.bar >= 0 && M.total) drawDots(M.an.bars[V.bar].chords[Math.max(0, V.ci)]); saveState(); return; }
+        refresh(false);
+      });
+    });
+    const setPos = (p) => { const v = clamp(p, 0, MAX_POS); if (v !== S.pos) { S.pos = v; refresh(false); } };
+    $('pos-down').addEventListener('click', () => setPos(S.pos - 1));
+    $('pos-up').addEventListener('click', () => setPos(S.pos + 1));
+
+    $('loop-clear').addEventListener('click', () => { S.loop = null; applyLoop(); });
+    $('tab-full').addEventListener('change', (e) => { S.tabFull = e.target.checked; $('tab').classList.toggle('full', S.tabFull); saveState(); });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target, tag = t && t.tagName;
+      // typing and adjusting belong to the field; everywhere else the keys drive the transport
+      const box = tag === 'INPUT' && t.type === 'checkbox';
+      if ((tag === 'INPUT' && !box) || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.code === 'Space') {
+        if (box) return; // Space ticks the box it is on
+        e.preventDefault();
+        if (t && t.blur && t.closest && t.closest('button, summary, a')) t.blur(); // or the key-up would press it again
+        if (P.playing) pause(); else play();
+      }
+      else if (e.key === 'Escape') { stop(); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); stepBar(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); stepBar(1); }
+      else if (e.key === '[') { setPos(S.pos - 1); }
+      else if (e.key === ']') { setPos(S.pos + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); setTempo(S.tempo + 4); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); setTempo(S.tempo - 4); }
+    });
+
+    let rz = 0, lastW = $('tab').clientWidth;
+    window.addEventListener('resize', () => {
+      clearTimeout(rz);
+      rz = setTimeout(() => {
+        const w = $('tab').clientWidth;
+        if (w === lastW) return;
+        lastW = w;
+        renderTab();
+        drawFretboard();
+        if (P.playing) { V.bar = -1; V.ci = -1; } else showIdle();
+      }, 150);
+    });
+  }
+
+  /* ---------- layout: sections can be dragged into any order ---------- */
+
+  const LAYOUT = { order: [], open: {} };
+  const topSections = () => Array.from(document.querySelectorAll('.wrap > details'));
+  function applyOrder(ids) {
+    const wrap = document.querySelector('.wrap'), anchor = document.querySelector('.layout-row');
+    const byId = new Map(topSections().map((d) => [d.id, d]));
+    const seen = new Set();
+    ids.concat(LAYOUT.order).forEach((id) => { if (byId.has(id) && !seen.has(id)) { seen.add(id); wrap.insertBefore(byId.get(id), anchor); } });
+  }
+  function saveOrder() { S.order = topSections().map((d) => d.id); saveState(); }
+
+  function wireDrag() {
+    const wrap = document.querySelector('.wrap');
+    LAYOUT.order = topSections().map((d) => d.id);
+    // On a phone, or a short screen such as a tablet on its side, the pattern starts folded so the
+    // fretboard and Play are on screen straight away.
+    if (window.innerWidth < 760 || window.innerHeight < 880) $('pattern-fold').open = false;
+    document.querySelectorAll('details[id]').forEach((d) => { LAYOUT.open[d.id] = d.open; });
+    applyOrder(S.order);
+    topSections().forEach((sec) => {
+      const name = sec.querySelector(':scope > summary .fold-label').textContent;
+      const grip = el('button', 'grip');
+      grip.type = 'button';
+      grip.title = 'Drag to move this section';
+      grip.setAttribute('aria-label', 'Move the ' + name + ' section: drag it, or press the up or down arrow key');
+      const svg = sv('svg', { viewBox: '0 0 12 18', 'aria-hidden': 'true' }, grip);
+      [3, 9, 15].forEach((y) => [3, 9].forEach((x) => sv('circle', { cx: x, cy: y, r: 1.7 }, svg)));
+      sec.querySelector(':scope > summary').append(grip);
+      grip.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); }); // the handle never folds the section
+      grip.addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+        e.preventDefault(); e.stopPropagation();
+        const list = topSections(), i = list.indexOf(sec), j = i + (e.key === 'ArrowUp' ? -1 : 1);
+        if (j < 0 || j >= list.length) return;
+        wrap.insertBefore(sec, j < i ? list[j] : list[j].nextSibling);
+        saveOrder();
+        grip.focus();
+      });
+      grip.addEventListener('pointerdown', (e) => {
+        if (e.button) return;
+        e.preventDefault();
+        sec.classList.add('dragging');
+        document.documentElement.style.overflowAnchor = 'none'; // or the browser undoes each scroll step as sections move
+        let y = e.clientY, live = true;
+        const place = () => {
+          for (const other of topSections()) {
+            if (other === sec) continue;
+            const r = other.getBoundingClientRect();
+            if (y < r.top || y > r.bottom) continue;
+            const upperHalf = y < r.top + r.height / 2;
+            const otherIsBelow = !!(sec.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING);
+            if (upperHalf && !otherIsBelow) wrap.insertBefore(sec, other);
+            else if (!upperHalf && otherIsBelow) wrap.insertBefore(sec, other.nextSibling);
+            break;
+          }
+        };
+        const move = (ev) => { y = ev.clientY; place(); };
+        // held near the top or bottom edge, the page keeps scrolling so far-away sections can be reached
+        const edge = () => {
+          if (!live) return;
+          const step = y < 70 ? -12 : y > window.innerHeight - 70 ? 12 : 0;
+          if (step) { window.scrollBy(0, step); place(); }
+          requestAnimationFrame(edge);
+        };
+        requestAnimationFrame(edge);
+        const done = () => {
+          live = false;
+          document.documentElement.style.overflowAnchor = '';
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', done); window.removeEventListener('pointercancel', done);
+          sec.classList.remove('dragging');
+          saveOrder();
+        };
+        // listen on the window: the handle itself moves in the page while it is being dragged
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', done); window.addEventListener('pointercancel', done);
+      });
+    });
+    $('layout-reset').addEventListener('click', () => {
+      S.order = []; S.folds = {};
+      applyOrder([]);
+      document.querySelectorAll('details[id]').forEach((d) => { d.open = LAYOUT.open[d.id]; });
+      S.folds = {};
+      saveState();
+      renderTab(); drawFretboard();
+      if (P.playing) { V.bar = -1; V.ci = -1; } else showCursor();
+    });
+  }
+
+  // The dock shows whenever the main Play row is folded away or scrolled out of sight.
+  function wireDock() {
+    $('dock-play').addEventListener('click', () => (P.playing ? pause() : play()));
+    $('dock-prev').addEventListener('click', () => stepBar(-1));
+    $('dock-next').addEventListener('click', () => stepBar(1));
+    const nudge = (d) => { S.tempo = clamp(S.tempo + d, 40, 260); showTempo(); trainerStatus(); saveState(); };
+    $('dock-slower').addEventListener('click', () => nudge(-4));
+    $('dock-faster').addEventListener('click', () => nudge(4));
+    const row = document.querySelector('.transport-main');
+    if (!('IntersectionObserver' in window)) { document.body.classList.add('dock-on'); return; }
+    new IntersectionObserver((entries) => {
+      document.body.classList.toggle('dock-on', !entries[entries.length - 1].isIntersecting);
+    }, { threshold: 0.9 }).observe(row);
+  }
+
+  function wireFolds() {
+    document.querySelectorAll('details[id]').forEach((d) => {
+      if (typeof S.folds[d.id] === 'boolean') d.open = S.folds[d.id];
+      d.addEventListener('toggle', () => {
+        if (d.open === LAYOUT.open[d.id]) delete S.folds[d.id]; else S.folds[d.id] = d.open;
+        saveState();
+        if (!d.open) return;
+        if (d.id === 'line-fold') renderTab();
+        if (d.id === 'stage-fold') { drawFretboard(); if (P.playing) { V.bar = -1; V.ci = -1; } else showCursor(); }
+      });
+    });
+  }
+
+  function boot(restored) {
+    loadState(restored);
+    wireDrag();
+    wireFolds();
+    wireDock();
+    fillSongSelect();
+    wire();
+    wireExercises();
+    wireTemplates();
+    wireTest();
+    refresh(true);
+    if (S.exCurrent) { const cur = S.exercises.find((x) => x.id === S.exCurrent); if (cur) $('ex-name').value = cur.name; }
+    renderExercises();
+    cloudInit();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { if (!P.playing) renderTab(); });
+  }
+
+  const hot = window.claude && window.claude.hot;
+  if (hot && hot.snapshot) hot.snapshot(() => JSON.parse(JSON.stringify(S)));
+  if (hot && hot.ready) hot.ready(boot);
+  else boot(hot && hot.data ? hot.data : {});
+})();
