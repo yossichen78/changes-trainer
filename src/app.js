@@ -32,7 +32,7 @@
     songId: 'autumn-leaves', transpose: 0, tempo: 96, countIn: true, click24: false, swing: false,
     material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth', pos: 5, span: 5,
     approach: 'none', domRule: 'chart', scalePicks: {}, style: 'auto',
-    course: { cur: null, done: {} },
+    course: { cur: null, done: {} }, view: 'practice',
     labels: 'deg', loop: null, tabFull: false,
     vol: { click: 0.7, chords: 0.55, bass: 0.6, line: 0.7 }, custom: [],
     trainer: { on: false, from: 80, to: 140, step: 5 },
@@ -41,9 +41,11 @@
   };
   const S = JSON.parse(JSON.stringify(DEFAULTS));
 
+  let FRESH = false; // nothing saved yet: a first visit
   function loadState(extra) {
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) { /* storage may be unavailable */ }
+    FRESH = !saved;
     for (const src of [saved, extra]) {
       if (!src || typeof src !== 'object') continue;
       for (const k of Object.keys(DEFAULTS)) if (src[k] !== undefined) S[k] = src[k];
@@ -80,6 +82,7 @@
     if (!['continue', 'same'].includes(S.repeat)) S.repeat = 'continue';
     if (!['none', 'below', 'enclosure'].includes(S.approach)) S.approach = 'none';
     if (!['auto', 'swing', 'bossa', 'ballad'].includes(S.style)) S.style = 'auto';
+    if (!['practice', 'course'].includes(S.view)) S.view = 'practice';
     const cz = S.course && typeof S.course === 'object' ? S.course : {};
     S.course = { cur: typeof cz.cur === 'string' ? cz.cur : null, done: {} };
     if (cz.done && typeof cz.done === 'object') Object.keys(cz.done).slice(0, 600).forEach((id) => {
@@ -738,8 +741,113 @@
       }
       host.append(row);
     }
-    if (V.note >= 0 && V.tabEls[V.note]) V.tabEls[V.note].classList.add('on');
+    V.lay = { W, PAD, bpr, byBar };
+    renderStaff();
+    if (V.note >= 0) noteOn(V.note, true);
     describeLine(line);
+  }
+
+  const noteOn = (i, on) => { [V.tabEls[i], V.stEls && V.stEls[i]].forEach((g) => { if (g) g.classList.toggle('on', on); }); };
+  // Keep the row with note i at the top of the tab and of the staff, unless the whole form is shown.
+  function followNote(i, smooth) {
+    if (S.tabFull) return;
+    [[$('tab'), V.tabRows[i]], [$('staff'), V.stRows && V.stRows[i]]].forEach(([box, row]) => {
+      if (row) box.scrollTo({ top: Math.max(0, row.offsetTop - 2), behavior: smooth ? 'smooth' : 'auto' });
+    });
+  }
+
+  /*
+   * Standard notation for the line in the tab, laid out bar for bar like it. Guitar music is written an
+   * octave above where it sounds. There is no key signature: every accidental is written, once per bar.
+   */
+  function renderStaff() {
+    const host = $('staff');
+    host.textContent = '';
+    host.classList.toggle('full', !!S.tabFull);
+    V.stEls = []; V.stRows = [];
+    const line = V.line, lay = V.lay;
+    if (!$('notation-fold').open || !line || !lay || !M.total) return;
+    const { W, PAD, bpr, byBar } = lay;
+    const tpbar = M.an.ticksPerBar, nb = M.range.to - M.range.from + 1;
+    const step = S.subdiv === 'whole' ? tpbar : E.SUBDIV[S.subdiv];
+    const G = 9, HALF = G / 2, CLEF = 30;
+    const barW = (W - 2 * PAD - CLEF) / bpr;
+    const LET = { C: 0, D: 1, E: 2, F: 3, G: 4, A: 5, B: 6 }, NAT = [0, 2, 4, 5, 7, 9, 11];
+    // st: steps above the bottom line, which is E4 as written
+    const at = line.notes.map((n) => {
+      const name = M.an.spell(E.mod(n.pitch, 12));
+      const acc = (name.match(/#/g) || []).length - (name.match(/b/g) || []).length;
+      const L = LET[name[0]];
+      const oct = Math.floor((n.pitch + 12 - acc - NAT[L]) / 12) - 1;
+      return { st: oct * 7 + L - 30, acc, key: name[0] + oct };
+    });
+    const hi = Math.max(11, ...at.map((a) => a.st + 2)), lo = Math.min(-4, ...at.map((a) => a.st - 2));
+    const Y0 = 26 + hi * HALF, H = Y0 - lo * HALF + 14;
+    const y = (st) => Y0 - st * HALF;
+    const beamed = step < E.TPB;
+
+    for (let r = 0; r * bpr < nb; r++) {
+      const count = Math.min(bpr, nb - r * bpr);
+      const firstBar = M.range.from + r * bpr;
+      const row = el('div', 'row');
+      const svg = sv('svg', { width: W, height: H, viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+        'aria-label': 'Notation for bars ' + (firstBar + 1) + ' to ' + (firstBar + count) }, row);
+      const x0 = PAD, x1 = PAD + CLEF + count * barW;
+      for (let k = 0; k < 5; k++) sv('line', { class: 's-line', x1: x0, x2: x1, y1: y(2 * k), y2: y(2 * k) }, svg);
+      sv('line', { class: 't-bar', x1: x0, x2: x0, y1: y(8), y2: y(0) }, svg);
+      const clef = sv('g', { class: 's-clef', transform: 'translate(' + (x0 + 5) + ',' + y(8) + ') scale(' + G + ')' }, svg);
+      sv('path', { d: 'M1 3C1.5 2.75 1.75 3.3 1.35 3.75C.95 4.15 .2 3.9 .2 3.1C.2 2.3 .9 1.7 1.25 1C1.6 .3 1.65-.6 1.3-1C1.05-1.25 .8-.6 .85 0L1.35 4.3C1.45 5 .95 5.3 .6 4.95' }, clef);
+      sv('circle', { cx: 0.74, cy: 4.82, r: 0.17 }, clef);
+      for (let k = 0; k < count; k++) {
+        const b = firstBar + k, bx = x0 + CLEF + k * barW, bar = M.an.bars[b];
+        const nx = (t) => bx + 16 + (t / tpbar) * (barW - 20);
+        sv('line', { class: 't-bar', x1: bx + barW, x2: bx + barW, y1: y(8), y2: y(0) }, svg);
+        const tight = barW / bar.chords.length < 70;
+        bar.chords.forEach((ch) => {
+          const t = sv('text', { class: 't-chord', x: nx(ch.startTick) - 7, y: 18 }, svg);
+          if (tight) t.style.fontSize = '13px';
+          t.textContent = chordText(ch);
+        });
+        sv('text', { class: 't-num', x: bx + 3, y: H - 3 }, svg).textContent = String(b + 1);
+        const held = new Map(); // accidentals already written in this bar
+        const ids = byBar.get(b) || [];
+        const groups = new Map(); // notes that share a beam: one beat's worth
+        ids.forEach((i) => {
+          const n = line.notes[i], a = at[i];
+          const beat = beamed ? Math.floor((n.tick - b * tpbar) / E.TPB) : 'n' + i;
+          if (!groups.has(beat)) groups.set(beat, []);
+          groups.get(beat).push(i);
+          const x = nx(n.tick - b * tpbar), ny = y(a.st);
+          const g = sv('g', { class: 'sn' + (step >= 2 * E.TPB ? ' hollow' : '') }, svg);
+          for (let l = -2; l >= a.st; l -= 2) sv('line', { class: 's-ledger', x1: x - 8.5, x2: x + 8.5, y1: y(l), y2: y(l) }, g);
+          for (let l = 10; l <= a.st; l += 2) sv('line', { class: 's-ledger', x1: x - 8.5, x2: x + 8.5, y1: y(l), y2: y(l) }, g);
+          if ((held.has(a.key) ? held.get(a.key) : 0) !== a.acc) {
+            held.set(a.key, a.acc);
+            const sign = a.acc === 0 ? '♮' : (a.acc > 0 ? '♯' : '♭').repeat(Math.abs(a.acc));
+            sv('text', { class: 's-acc', x: x - 8, y: ny + 4.5 }, g).textContent = sign;
+          }
+          sv('ellipse', { cx: x, cy: ny, rx: 5.1, ry: 3.6, transform: 'rotate(-20 ' + x + ' ' + ny + ')' }, g);
+          V.stEls[i] = g; V.stRows[i] = row;
+        });
+        if (!(S.subdiv === 'whole' && tpbar >= 4 * E.TPB)) groups.forEach((members) => { // whole notes have no stems
+          const up = members.reduce((sum, i) => sum + at[i].st, 0) / members.length < 4;
+          const ys = members.map((i) => y(at[i].st));
+          const tip = up ? Math.min(...ys) - 29 : Math.max(...ys) + 29;
+          const sx = (i) => nx(line.notes[i].tick - b * tpbar) + (up ? 4.7 : -4.7);
+          members.forEach((i) => sv('line', { class: 's-stem', x1: sx(i), x2: sx(i), y1: y(at[i].st), y2: tip }, V.stEls[i]));
+          if (!beamed) return;
+          const xa = sx(members[0]), xb = sx(members[members.length - 1]);
+          const beams = step <= 3 ? 2 : 1;
+          for (let q = 0; q < beams; q++) {
+            const by = tip + (up ? 1 : -1) * (2 + q * 6);
+            if (members.length > 1) sv('line', { class: 's-beam', x1: xa, x2: xb, y1: by, y2: by }, svg);
+            else sv('line', { class: 's-beam', x1: xa, x2: xa + 7, y1: by, y2: by + (up ? 5 : -5) }, svg); // a lone note gets a flag
+          }
+          if (step === 4 && members.length > 1) sv('text', { class: 's-tuplet', x: (xa + xb) / 2, y: up ? tip - 4 : tip + 12 }, svg).textContent = '3';
+        });
+      }
+      host.append(row);
+    }
   }
 
   function describeLine(line) {
@@ -761,7 +869,7 @@
 
   function resetView() {
     if (V.bar >= 0 && V.cells[V.bar]) V.cells[V.bar].classList.remove('cur');
-    if (V.note >= 0 && V.tabEls[V.note]) V.tabEls[V.note].classList.remove('on');
+    if (V.note >= 0) noteOn(V.note, false);
     V.chorus = P.chorus; V.bar = -1; V.ci = -1; V.note = -1; V.curRow = null;
     if (FB) { FB.cur.setAttribute('cx', -60); FB.cur.setAttribute('cy', -60); }
   }
@@ -804,7 +912,7 @@
     const nb = M.an.bars.length, bar = barOf(P.tick);
     const atStart = P.fresh && P.tick === loopStart();
     if (V.bar >= 0 && V.cells[V.bar]) V.cells[V.bar].classList.remove('cur');
-    if (V.note >= 0 && V.tabEls[V.note]) V.tabEls[V.note].classList.remove('on');
+    if (V.note >= 0) noteOn(V.note, false);
     V.bar = bar; V.ci = 0; V.note = -1; V.tick = bar * M.an.ticksPerBar; V.chorus = P.chorus;
     if (!atStart && V.cells[bar]) V.cells[bar].classList.add('cur');
     const span = M.range.to - M.range.from + 1;
@@ -820,11 +928,7 @@
       V.note = idx;
       const n = L.notes[idx];
       FB.cur.setAttribute('cx', FB.x(n.f)); FB.cur.setAttribute('cy', FB.y(n.s));
-      const g = V.tabEls[idx];
-      if (g) {
-        g.classList.add('on');
-        if (!S.tabFull && V.tabRows[idx]) $('tab').scrollTo({ top: Math.max(0, V.tabRows[idx].offsetTop - 2), behavior: 'auto' });
-      }
+      if (V.tabEls[idx]) { noteOn(idx, true); followNote(idx, false); }
     }
   }
   const showIdle = showCursor;
@@ -841,7 +945,7 @@
     if (tick >= M.total) return;
     const L = getLine(chorus);
     if (chorus !== V.chorus || L !== V.line) {
-      if (V.note >= 0 && V.tabEls[V.note]) V.tabEls[V.note].classList.remove('on');
+      if (V.note >= 0) noteOn(V.note, false);
       V.chorus = chorus; V.note = -1;
       if (L !== V.line) renderTab();
     }
@@ -860,19 +964,14 @@
     }
     const idx = L.noteAt[tick];
     if (idx !== V.note) {
-      if (V.note >= 0 && V.tabEls[V.note]) V.tabEls[V.note].classList.remove('on');
+      if (V.note >= 0) noteOn(V.note, false);
       V.note = idx;
       if (idx >= 0) {
         const n = L.notes[idx];
         FB.cur.setAttribute('cx', FB.x(n.f)); FB.cur.setAttribute('cy', FB.y(n.s));
-        const g = V.tabEls[idx];
-        if (g) {
-          g.classList.add('on');
-          const row = V.tabRows[idx];
-          if (row !== V.curRow) {
-            V.curRow = row;
-            if (!S.tabFull) $('tab').scrollTo({ top: Math.max(0, row.offsetTop - 2), behavior: reduceMotion ? 'auto' : 'smooth' });
-          }
+        if (V.tabEls[idx]) {
+          noteOn(idx, true);
+          if (V.tabRows[idx] !== V.curRow) { V.curRow = V.tabRows[idx]; followNote(idx, !reduceMotion); }
         }
       }
     }
@@ -1473,7 +1572,29 @@
     showTempo();
     renderExercises();
     renderCourse();
-    if (scroll) $('stage-fold').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    relayout(); // sections may have appeared or gone
+    if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  /* ---------- pages: Practice is the whole tool, Course is the syllabus beside a cut-down tool ---------- */
+  function relayout() { renderTab(); drawFretboard(); if (P.playing) { V.bar = -1; V.ci = -1; } else showIdle(); }
+  function setView(view, quiet) {
+    S.view = view === 'course' ? 'course' : 'practice';
+    document.body.dataset.view = S.view;
+    document.querySelectorAll('.views a').forEach((a) => { if (a.dataset.view === S.view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    // the lesson card leads the page on Course and sits over the transport on Practice
+    const strip = $('course-strip');
+    if (S.view === 'course') document.querySelector('.wrap').prepend(strip);
+    else document.querySelector('#play-fold .transport').prepend(strip);
+    courseStrip();
+    if (M.an) relayout();
+    if (!quiet) { saveState(); window.scrollTo(0, 0); }
+  }
+  function wireViews() {
+    const fromHash = () => (location.hash.indexOf('course') >= 0 ? 'course' : location.hash.indexOf('practice') >= 0 ? 'practice' : null);
+    window.addEventListener('hashchange', () => { const v = fromHash(); if (v && v !== S.view) setView(v); });
+    $('cs-expand').addEventListener('click', () => { location.hash = S.view === 'course' ? '#/practice' : '#/course'; });
+    setView(fromHash() || S.view, true);
   }
 
   // A bar is about to start at audio time `time`. The minute is counted in playing time, bar by bar.
@@ -1523,9 +1644,15 @@
     const st = curStep();
     const doneN = STEPS.filter((x) => S.course.done[x.id]).length;
     $('course-strip').hidden = !st;
-    $('course-cur').textContent = st ? st.un + ' · ' + st.unit.title + ' · ' + st.title : (doneN ? 'Not in a step' : 'From one note on one chord to whole tunes');
+    document.body.classList.toggle('in-step', !!st);
+    document.body.classList.toggle('no-chart', !!st && ['drill-maj', 'drill-min', 'drill-dom', 'drill-hdim'].includes(st.song)); // one chord needs no chart
+    $('course-cur').textContent = st ? 'Now: ' + st.un + ' · ' + st.unit.title + ' · ' + st.title : '';
+    $('course-cur').hidden = !st;
     $('course-meta').textContent = doneN + ' of ' + STEPS.length + ' steps done';
-    $('course-go').textContent = st ? 'Go to the fretboard' : doneN ? 'Continue: ' + firstOpen().title : 'Start the course';
+    $('course-bar').style.width = (100 * doneN / STEPS.length) + '%';
+    $('course-go').hidden = !!st;
+    $('course-go').textContent = doneN ? 'Continue: ' + firstOpen().unit.title + ' · ' + firstOpen().title : 'Start the course';
+    $('cs-expand').textContent = S.view === 'course' ? 'Open in the full tool' : 'Back to the course page';
     document.querySelectorAll('#course-list .cs-row.cur').forEach((r) => r.classList.remove('cur'));
     if (!st) return;
     const row = document.querySelector('#course-list .cs-row[data-step="' + st.id + '"]');
@@ -1571,13 +1698,10 @@
 
   function wireCourse() {
     $('course-list').addEventListener('click', (e) => { const r = e.target.closest('.cs-row'); if (r) startStep(r.dataset.step, true); });
-    $('course-go').addEventListener('click', () => {
-      if (curStep()) $('stage-fold').scrollIntoView({ behavior: 'smooth', block: 'start' });
-      else startStep(firstOpen().id, true);
-    });
+    $('course-go').addEventListener('click', () => startStep(firstOpen().id, true));
     $('cs-next').addEventListener('click', () => { const n = curStep() && nextStep(curStep()); if (n) startStep(n.id, false); });
     $('cs-again').addEventListener('click', () => { if (curStep()) startStep(S.course.cur, false); });
-    $('cs-leave').addEventListener('click', () => { S.course.cur = null; stop(); saveState(); renderCourse(); });
+    $('cs-leave').addEventListener('click', () => { S.course.cur = null; stop(); saveState(); renderCourse(); relayout(); });
     const nudge = (by) => { S.tempo = clamp(S.tempo + by, 40, 260); showTempo(); saveState(); };
     $('cs-slower').addEventListener('click', () => nudge(-RAMP_INC));
     $('cs-faster').addEventListener('click', () => nudge(RAMP_INC));
@@ -1587,6 +1711,69 @@
       armed = 0; S.course.done = {}; e.target.textContent = 'Reset progress'; saveState(); renderCourse();
     });
     renderCourse();
+  }
+
+  /* ---------- tutorial: a walk through the full tool, one section and one small task at a time ---------- */
+
+  // snap() records what a task starts from; done(t) says whether the task has been done since.
+  const TOUR_STEPS = [
+    { title: 'A two-minute tour', text: 'This page writes a line through the chords of a tune and plays the band behind it. The tour visits each section and gives you one small thing to try in it.' },
+    { sel: '#stage-fold', title: 'The fretboard', text: 'The dots are the notes of the chord that is sounding, inside the stretch of frets you practise in. Everything the tool writes stays in that position.',
+      task: 'Move the position with + or −.', snap: () => S.pos, done: (t) => S.pos !== t.snap },
+    { sel: '#play-fold', title: 'Playback', text: 'Play starts the backing and the line, and the tempo sits beside it. Space also plays and pauses; the arrow keys step through the bars.',
+      task: 'Press Play, listen for a bar, then pause.', done: (t) => { if (P.playing && !P.countIn) t.heard = true; return !!t.heard && !P.playing; } },
+    { sel: '#tune-fold', title: 'The tune', text: 'Pick a standard, a chord drill, or write your own chart. Any tune can be moved to another key.',
+      task: 'Choose another tune, or another key.', snap: () => S.songId + '|' + S.transpose, done: (t) => S.songId + '|' + S.transpose !== t.snap },
+    { sel: '#pattern-fold', title: 'The pattern', text: 'What to play on each chord, and how: single notes, triads, arpeggios or scales; the rhythm; the direction; and whether the line starts again on every chord or connects through the changes. Templates are ready-made patterns.',
+      task: 'Change any setting, for example Play: Scales.', snap: () => TPL_FIELDS.map((k) => S[k]).join('|'), done: (t) => TPL_FIELDS.map((k) => S[k]).join('|') !== t.snap },
+    { sel: '#chart-fold', title: 'The chart', text: 'The whole form, with the bar you are on lit. When the line uses scales, each chord shows its scale and a tap changes it.',
+      task: 'Click a bar to loop it. Click a second bar to loop from one to the other.', snap: () => JSON.stringify(S.loop), done: (t) => JSON.stringify(S.loop) !== t.snap },
+    { sel: '#line-fold', also: '#notation-fold', title: 'The line', text: 'The line the tool wrote, as tab, and the same notes on the staff in the section below. Both follow the playhead. Lead-in notes are lighter.',
+      task: 'Tick "Show the whole form".', snap: () => S.tabFull, done: (t) => S.tabFull !== t.snap },
+    { sel: '#ex-fold', title: 'Exercises', text: 'An exercise keeps everything: the tune, the bars you loop, the pattern and the tempo. Name it to save it, and pass it on as a code.' },
+    { title: 'That is the tool', text: 'Under Playback there are also a speed trainer, the backing rhythm and a test mode that listens to you play. The Course page uses this same tool to go from one note on one chord to whole tunes.', end: true },
+  ];
+  const TOUR = { i: -1, t: null, timer: 0 };
+  function tourShow(i) {
+    document.querySelectorAll('.tour-target').forEach((e) => e.classList.remove('tour-target'));
+    clearInterval(TOUR.timer);
+    if (i < 0 || i >= TOUR_STEPS.length) { TOUR.i = -1; $('coach').hidden = true; return; }
+    if (S.view !== 'practice') { setView('practice'); location.hash = '#/practice'; }
+    const st = TOUR_STEPS[i];
+    TOUR.i = i;
+    TOUR.t = { snap: st.snap ? st.snap() : null };
+    $('coach').hidden = false;
+    $('coach-n').textContent = 'Tutorial · ' + (i + 1) + ' of ' + TOUR_STEPS.length;
+    $('coach-title').textContent = st.title;
+    $('coach-text').textContent = st.text;
+    [st.sel, st.also].filter(Boolean).forEach((sel) => {
+      const d = document.querySelector(sel);
+      if (!d.open) d.open = true;
+      d.classList.add('tour-target');
+    });
+    if (st.sel) document.querySelector(st.sel).scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+    $('coach-back').hidden = i === 0;
+    $('coach-course').hidden = !st.end;
+    const tick = () => {
+      const ok = !st.task || !!TOUR.t.ok || !!st.done(TOUR.t);
+      TOUR.t.ok = ok;
+      $('coach-task').hidden = !st.task;
+      $('coach-task').classList.toggle('ok', ok);
+      $('coach-task').textContent = st.task ? (ok ? 'Done: ' : 'Try it: ') + st.task : '';
+      $('coach-next').classList.toggle('ghost', !ok);
+      $('coach-next').textContent = st.end ? 'Finish' : i === 0 ? 'Start' : ok ? 'Next' : 'Skip';
+    };
+    tick();
+    if (st.task) TOUR.timer = setInterval(tick, 300);
+  }
+  function wireTour() {
+    $('tour-open').addEventListener('click', () => tourShow(0));
+    $('coach-x').addEventListener('click', () => tourShow(-1));
+    $('coach-back').addEventListener('click', () => tourShow(TOUR.i - 1));
+    $('coach-next').addEventListener('click', () => tourShow(TOUR.i + 1 < TOUR_STEPS.length ? TOUR.i + 1 : -1));
+    $('coach-course').addEventListener('click', () => { tourShow(-1); location.hash = '#/course'; });
+    // a first visit gets the offer; a browser driven by a test script does not
+    if (FRESH && !navigator.webdriver && S.view === 'practice') tourShow(0);
   }
 
   /* ---------- pattern templates: the pattern settings, for any tune ---------- */
@@ -1855,7 +2042,6 @@
     const wrap = document.querySelector('.wrap'), anchor = document.querySelector('.layout-row');
     const byId = new Map(topSections().map((d) => [d.id, d]));
     const seen = new Set();
-    if (ids.length && !ids.includes('course-fold')) ids = ['course-fold'].concat(ids); // a layout saved before the course existed
     ids.concat(LAYOUT.order).forEach((id) => { if (byId.has(id) && !seen.has(id)) { seen.add(id); wrap.insertBefore(byId.get(id), anchor); } });
   }
   function saveOrder() { S.order = topSections().map((d) => d.id); saveState(); }
@@ -1961,6 +2147,7 @@
         saveState();
         if (!d.open) return;
         if (d.id === 'line-fold') renderTab();
+        if (d.id === 'notation-fold') renderStaff();
         if (d.id === 'stage-fold') { drawFretboard(); if (P.playing) { V.bar = -1; V.ci = -1; } else showCursor(); }
       });
     });
@@ -1978,6 +2165,8 @@
     wireTest();
     wireCourse();
     refresh(true);
+    wireViews();
+    wireTour();
     if (S.exCurrent) { const cur = S.exercises.find((x) => x.id === S.exCurrent); if (cur) $('ex-name').value = cur.name; }
     renderExercises();
     cloudInit();

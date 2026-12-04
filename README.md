@@ -16,6 +16,17 @@ trainer; saved exercises and templates; a microphone test mode; and a course of
 167 one-minute steps from one note on one chord to whole tunes, with progress
 kept in the browser.
 
+## Pages
+
+One HTML file, two views switched by the address hash:
+
+- `#/practice`: the whole tool. The Tutorial button walks through its sections.
+- `#/course`: the syllabus beside the same tool cut down to what the current
+  step needs (fretboard, playback, tab, notation, and the chart when there is
+  more than one chord). "Open in the full tool" switches view and keeps the step.
+
+There is one player; the views only choose which of its sections are shown.
+
 ## Layout
 
 | Path | What it is |
