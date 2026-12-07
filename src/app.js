@@ -398,6 +398,7 @@
   }
 
   function setPlayUI() {
+    if (P.playing) hideBrief(); // Play from anywhere starts the drill
     if (S.course.cur) $('cs-status').textContent = courseStatus();
     const b = $('play');
     b.classList.toggle('on', P.playing);
@@ -1642,6 +1643,7 @@
       const r = { n: clamp(Math.round(+d.n) || 0, 0, 9999), bpm: clamp(Math.round(+d.bpm) || 0, 0, 300), at: +d.at || 0, stars: clamp(Math.round(+d.stars) || 0, 0, 3) };
       if (old) { r.n = Math.max(1, r.n); r.stars = Math.max(1, st ? starsFor(st, r.bpm) : 1); C.pts += r.stars * POINTS.star; }
       if (d.mic) r.mic = true;
+      if (d.known && !r.stars) r.known = true;
       C.done[id] = r;
     });
     if (cz.skip && typeof cz.skip === 'object') Object.keys(cz.skip).forEach((u) => { if (UNIT[u] && cz.skip[u]) C.skip[u] = true; });
@@ -1689,7 +1691,60 @@
     renderCourse();
     relayout(); // sections may have appeared or gone
     if (o.scroll) window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
-    if (o.play) play();
+    if (o.play && CR.phase === 'ramp') showBrief(st);
+    else if (o.play) play();
+  }
+
+  /* ---------- the brief: before a drill plays, the stage says what it is and how it runs ---------- */
+  let briefTimer = 0;
+  function hideBrief() {
+    clearInterval(briefTimer); briefTimer = 0;
+    if ($('brief').hidden) return;
+    $('brief').hidden = true;
+    document.body.classList.remove('brief-on');
+    if ($('result').hidden) document.body.classList.remove('result-on');
+  }
+  function showBrief(st) {
+    const t = targets(st), set = CR.set, song = allSongs().find((x) => x.id === st.song);
+    $('b-where').textContent = set ? 'Today\'s set, ' + (set.i + 1) + ' of ' + set.items.length + '. ' + set.items[set.i].why
+      : st.unit.title + ', step ' + st.sn + ' of ' + st.unit.steps.length;
+    $('b-head').textContent = st.title;
+    $('b-tip').textContent = st.tip;
+    const list = $('b-list');
+    list.textContent = '';
+    const row = (k, v, cls) => { const li = el('li', cls || null); li.append(el('strong', null, k), el('span', null, v)); list.append(li); };
+    row('You play', $('line-meta').textContent + ', over ' + (song.drill ? song.title.split(': ')[1] : song.title) + '.');
+    row('Where', 'Frets ' + S.pos + ' to ' + (S.pos + S.span - 1) + ', the position you have set. Move it under the fretboard if you like.', 'b-opt');
+    row('The minute', 'Starts at ' + S.tempo + ' bpm and gets ' + RAMP_INC + ' bpm faster every 4 bars.');
+    row('Stars', 'Hold ' + t[0] + ', ' + t[1] + ' and ' + t[2] + ' bpm for 4 bars' + (T.on ? ', with 80% of the notes right' : '') + '. The first is inside the minute.');
+    $('b-skip').hidden = !!rec(st.id); // already played or already marked
+    $('brief').hidden = false;
+    document.body.classList.add('result-on', 'brief-on');
+    $('b-start').focus({ preventScroll: true });
+    $('b-count').hidden = !set;
+    if (set) { // a set plays through by itself: the brief starts the drill after a few seconds
+      const end = Date.now() + 5000;
+      const tick = () => {
+        const left = Math.max(0, end - Date.now());
+        $('b-count').textContent = 'Starts in ' + Math.ceil(left / 1000);
+        if (left <= 0) { hideBrief(); play(); }
+      };
+      tick();
+      briefTimer = setInterval(tick, 200);
+    }
+  }
+  // "I know this": no proof asked. The step is marked as known, with no stars, and the course moves on.
+  function knowStep(id) {
+    const st = STEPS.find((x) => x.id === id);
+    if (!st) return;
+    const C = S.course;
+    const r = C.done[st.id] || (C.done[st.id] = { n: 0, bpm: 0, at: Date.now(), stars: 0 });
+    if (!r.stars) r.known = true;
+    saveState();
+    if (CR.set) { hideBrief(); stop(); setNext(); return; }
+    const n = nextStep(st);
+    if (n) startStep(n.id, { play: true });
+    else { hideBrief(); stop(); renderCourse(); }
   }
   function newRun(phase, from) {
     Object.assign(CR, { phase, base: phase, spent: 0, t0: null, bars: 0, hist: [], checks: [], verdicts: [], best: 0, held: 0, acc: null, from: from || 0, gained: 0 });
@@ -1815,6 +1870,7 @@
     r.bpm = Math.max(r.bpm, bpm);
     const was = r.stars;
     r.stars = Math.max(r.stars, starsFor(st, bpm), atLeast || 0);
+    if (r.stars) delete r.known; // played and starred: no longer taken on trust
     if (T.on && r.stars > was) r.mic = true;
     const got = r.stars - was;
     if (got > 0) { CR.gained += got; addPoints(got * POINTS.star); }
@@ -2063,12 +2119,13 @@
     const strip = el('div', 'nodes');
     strip.setAttribute('role', 'group'); strip.setAttribute('aria-label', 'Steps in ' + u.title);
     u.steps.forEach((x, i) => {
-      const n = el('button', 'node' + (rec(x.id) ? ' done' : '') + (x === nu ? ' next' : '') + (x === sel ? ' sel' : '') + (cur === x ? ' cur' : ''));
+      const known = !!(rec(x.id) && rec(x.id).known);
+      const n = el('button', 'node' + (rec(x.id) ? ' done' : '') + (known ? ' known' : '') + (x === nu ? ' next' : '') + (x === sel ? ' sel' : '') + (cur === x ? ' cur' : ''));
       n.type = 'button'; n.dataset.act = 'step'; n.dataset.step = x.id;
       n.setAttribute('aria-pressed', String(x === sel));
-      n.setAttribute('aria-label', 'Step ' + (i + 1) + ', ' + x.title + ', ' + starWord(starsOf(x.id)).toLowerCase());
+      n.setAttribute('aria-label', 'Step ' + (i + 1) + ', ' + x.title + ', ' + (known ? 'marked as known' : starWord(starsOf(x.id)).toLowerCase()));
       n.title = x.title;
-      n.append(el('span', 'node-n', String(i + 1)), starRow(starsOf(x.id), 'pip'));
+      n.append(el('span', 'node-n', String(i + 1)), known ? el('span', 'node-k', 'known') : starRow(starsOf(x.id), 'pip'));
       strip.append(n);
     });
     box.append(strip);
@@ -2092,9 +2149,9 @@
     const btns = el('div', 'd-btns');
     const go = el('button', 'btn', 'Start'); go.type = 'button'; go.dataset.act = 'start'; go.dataset.step = sel.id;
     const pr = el('button', 'btn ghost', 'I know this'); pr.type = 'button'; pr.dataset.act = 'prove'; pr.dataset.step = sel.id;
-    pr.title = 'Play 4 bars at ' + t[1] + ' bpm. Pass and the step is done with two stars.';
+    pr.title = 'Mark this step as known and go to the next one. No stars: those are for playing it.';
     btns.append(go, pr);
-    if (s >= 2) pr.hidden = true;
+    if (r) pr.hidden = true;
     d.append(btns);
     box.append(d);
     // the unit's checkpoint
@@ -2128,7 +2185,7 @@
     $('cs-title').textContent = st.title;
     $('cs-tip').textContent = st.tip;
     $('cs-status').textContent = courseStatus();
-    $('cs-prove').hidden = !!set || starsOf(st.id) >= 2 || CR.phase === 'prove' || CR.phase === 'test';
+    $('cs-prove').hidden = !!rec(st.id) || CR.phase === 'test';
     $('cs-next').hidden = !!set || !rec(st.id) || !nextStep(st);
     $('cs-setstop').hidden = !set;
     paintTrack();
@@ -2162,6 +2219,7 @@
   // The result card: on the stage, after every run.
   let resultTimer = 0;
   function hideResult() {
+    hideBrief();
     clearInterval(resultTimer); resultTimer = 0;
     $('result').hidden = true;
     document.body.classList.remove('result-on', 'set-end');
@@ -2279,13 +2337,13 @@
     const take = (list, n, why) => { const out = []; for (const x of list) { if (out.length >= n) break; if (!used.has(x)) { used.add(x); out.push({ id: x.id, st: x, why: why(x) }); } } return out; };
     const fresh = take(news, k, (x) => 'New: next on your path, ' + x.unit.title + '.');
     const ago = (x) => { const d = daysSince(rec(x.id).at); return d == null ? '' : d <= 0 ? ', played today' : d === 1 ? ', played yesterday' : ', played ' + d + ' days ago'; };
-    const done = STEPS.filter((x) => rec(x.id) && starsOf(x.id) < 3 && x.unit.ch.n !== 4)
+    const done = STEPS.filter((x) => rec(x.id) && !rec(x.id).known && starsOf(x.id) < 3 && x.unit.ch.n !== 4)
       .sort((a, b) => starsOf(a.id) - starsOf(b.id) || (rec(a.id).at || 0) - (rec(b.id).at || 0));
     let reviews = take(done, 2 * k, (x) => 'Review: ' + starWord(starsOf(x.id)).toLowerCase() + ago(x) + '.');
     if (reviews.length < 2 * k) reviews = reviews.concat(take(news.concat(open), 2 * k - reviews.length, (x) => 'New: after that on your path.'));
     const tunes = STEPS.filter((x) => x.unit.ch.n === 4);
     const tuneOpen = tunes.filter((x) => !rec(x.id));
-    const tuneRev = tunes.filter((x) => rec(x.id) && starsOf(x.id) < 3).sort((a, b) => starsOf(a.id) - starsOf(b.id) || (rec(a.id).at || 0) - (rec(b.id).at || 0));
+    const tuneRev = tunes.filter((x) => rec(x.id) && !rec(x.id).known && starsOf(x.id) < 3).sort((a, b) => starsOf(a.id) - starsOf(b.id) || (rec(a.id).at || 0) - (rec(b.id).at || 0));
     let tn = take(tuneOpen, k, (x) => 'Tune: the next step on ' + x.unit.title + '.');
     if (tn.length < k) tn = tn.concat(take(tuneRev, k - tn.length, (x) => 'Tune: review, ' + starWord(starsOf(x.id)).toLowerCase() + ' on ' + x.unit.title + '.'));
     for (let i = 0; i < k; i++) [reviews[2 * i], fresh[i], reviews[2 * i + 1], tn[i]].forEach((it) => { if (it) items.push(it); });
@@ -2378,7 +2436,7 @@
       if (act === 'step') { UI.sel = b.dataset.step; renderCourse(); refocus('.node[data-step="' + b.dataset.step + '"]'); return; }
       if (CR.set) endSet(true);
       if (act === 'start') startStep(b.dataset.step, { play: true, scroll: true });
-      if (act === 'prove') startStep(b.dataset.step, { phase: 'prove', play: true, scroll: true });
+      if (act === 'prove') knowStep(b.dataset.step);
       if (act === 'test') { const u = UNIT[b.dataset.unit]; startStep(hardest(u).id, { phase: 'test', unit: u.id, play: true, scroll: true }); }
     });
     const refocus = (sel) => { const n = document.querySelector('#path ' + sel); if (n) n.focus({ preventScroll: true }); };
@@ -2388,7 +2446,9 @@
       if (e.target.closest('#door-warm')) questOpen();
     });
     $('set-go').addEventListener('click', () => { if (!CR.set) startSet(); });
-    $('cs-prove').addEventListener('click', () => { const st = curStep(); if (st) startStep(st.id, { phase: 'prove', play: true }); });
+    $('cs-prove').addEventListener('click', () => { if (S.course.cur) knowStep(S.course.cur); });
+    $('b-skip').addEventListener('click', () => { if (S.course.cur) knowStep(S.course.cur); });
+    $('b-start').addEventListener('click', () => { hideBrief(); play(); });
     $('cs-next').addEventListener('click', () => { const n = curStep() && nextStep(curStep()); if (n) startStep(n.id, {}); });
     $('cs-setstop').addEventListener('click', () => { stop(); endSet(false); });
     $('cs-leave').addEventListener('click', () => { S.course.cur = null; CR.set = null; hideResult(); stop(); saveState(); renderCourse(); relayout(); });

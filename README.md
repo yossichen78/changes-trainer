@@ -65,9 +65,17 @@ set". Nothing is locked; "next up" is only a highlight.
   the first star inside the minute. The result card then shows the stars, the
   best tempo, the accuracy or "Self-checked", the points, and offers "Next",
   "Again, faster" (at the next star's tempo) and "Keep playing".
-- **I know this** plays 4 bars at the two-star tempo; a pass marks the step
-  done with two stars. **Test out** on a unit plays its hardest step the same
-  way; a pass gives every step in the unit at least one star.
+- **The brief**: starting a drill first shows, on the stage, what it is: the
+  title, what you play and over what, the position, how the minute runs and
+  the three star tempos, with "Start" and "I know this". In today's set the
+  brief starts the drill by itself after five seconds.
+- **I know this** asks for no proof: the step is marked as known, with no
+  stars and no points, and the next step opens on its brief. It is in the
+  brief, at the head of the lesson card and on the path. A known step can
+  still be played; its first star replaces the mark. Known steps are left
+  out of reviews.
+- **Test out** on a unit plays its hardest step for 4 bars at the two-star
+  tempo; a pass gives every step in the unit at least one star.
 - **Today's set**: for every 5 minutes of the daily goal, one new step, two
   reviews (fewest stars, then longest ago; a review starts 6 bpm under its best)
   and one tune step. It plays through by itself with a five-second card between

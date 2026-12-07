@@ -3,7 +3,7 @@ points and levels, the daily ring and streak (with the date hook), old progress,
 Takes about six minutes: the first step plays a real one-minute ramp; later runs use a shorter minute."""
 import json
 import _env
-from _env import check, close, fill
+from _env import check, close, fill, begin
 from playwright.sync_api import sync_playwright
 
 errors = []
@@ -63,7 +63,9 @@ with sync_playwright() as p:
           '| selected', pg.inner_text('.detail .d-t'), '| targets', pg.inner_text('.detail .targets').replace('\n', ' '), '| buttons', pg.locator('.d-btns button').all_inner_texts())
     no_countin(pg)
     lv0 = pg.inner_text('#g-lv')
-    pg.click('.d-btns [data-act="start"]'); pg.wait_for_timeout(500)
+    pg.click('.d-btns [data-act="start"]'); pg.wait_for_timeout(300)
+    print('brief         :', pg.inner_text('#b-head'), '|', ' / '.join(x.replace('\n', ': ') for x in pg.locator('#b-list li').all_inner_texts()), '| playing', pg.inner_text('#play-label'))
+    begin(pg); pg.wait_for_timeout(300)
     print('start         :', pg.inner_text('#cs-title'), '| playing', pg.inner_text('#play-label'), '| tempo', pg.input_value('#tempo-num'), '|', pg.inner_text('#cs-status'))
     for t in (15, 30, 45):
         pg.wait_for_timeout(15000 if t == 15 else 15000)
@@ -81,18 +83,17 @@ with sync_playwright() as p:
     pg.click('#r-alt'); pg.wait_for_timeout(1500)
     print('keep playing  :', pg.inner_text('#play-label'), '|', pg.inner_text('#cs-status')); pg.click('#stop'); pg.wait_for_timeout(300)
 
-    # I know this: pass, then a fail by slowing down
+    # I know this: the step is marked as known at once, with no stars, and the next one opens on its brief
     pg.click('.stn.open .node[data-step="maj/3rd"]'); pg.wait_for_timeout(200)
-    pg.click('.d-btns [data-act="prove"]'); pg.wait_for_timeout(400)
-    print('I know this   :', pg.inner_text('#cs-title'), '| tempo', pg.input_value('#tempo-num'), '|', pg.inner_text('#cs-status'))
-    print('  card shown  :', wait_result(pg, 15)); print('  passed      :', result(pg)); print('               ', stars(pg, 'maj/3rd'))
-    pg.click('.stn.open .node[data-step="maj/5th"]'); pg.wait_for_timeout(200)
-    pg.click('.d-btns [data-act="prove"]'); pg.wait_for_timeout(1500)
-    for _ in range(3): pg.click('#tempo-down')
-    print('  slowed to   :', pg.input_value('#tempo-num'))
-    print('  card shown  :', wait_result(pg, 15)); print('  not passed  :', result(pg)); print('               ', stars(pg, 'maj/5th'))
-    pg.click('#r-next'); pg.wait_for_timeout(500)
-    print('  try again   : tempo', pg.input_value('#tempo-num'), '| playing', pg.inner_text('#play-label'), '|', pg.inner_text('#cs-status')); pg.click('#stop')
+    before = pg.evaluate(COURSE)['pts']
+    pg.click('.d-btns [data-act="prove"]'); pg.wait_for_timeout(500)
+    d = pg.evaluate(COURSE)['done'].get('maj/3rd', {})
+    print('I know this   : maj/3rd', {k: d.get(k) for k in ('known', 'stars', 'n')}, '| points', before, 'to', pg.evaluate(COURSE)['pts'], '| now on', pg.inner_text('#b-head'), '| brief', pg.is_visible('#brief'), '| playing', pg.inner_text('#play-label'),
+          '| node says', pg.locator('.node[data-step="maj/3rd"] .node-k').inner_text())
+    pg.click('#b-skip'); pg.wait_for_timeout(500)
+    print('  from brief  : maj/5th known', pg.evaluate(COURSE)['done'].get('maj/5th', {}).get('known'), '| now on', pg.inner_text('#b-head'))
+    pg.click('#b-start'); pg.wait_for_timeout(800); pg.click('#cs-prove'); pg.wait_for_timeout(500)
+    print('  while playing: maj/7th known', pg.evaluate(COURSE)['done'].get('maj/7th', {}).get('known'), '| now on', pg.inner_text('#b-head'), '| playing', pg.inner_text('#play-label'))
 
     # Test out a unit: its hardest step at the two-star tempo
     pg.click('.station[data-unit="min"]'); pg.wait_for_timeout(200)
@@ -103,14 +104,14 @@ with sync_playwright() as p:
     print('  card shown  :', wait_result(pg, 20)); print('  result      :', result(pg))
     done = pg.evaluate(COURSE)['done']
     print('               min steps with a star:', sum(1 for k, v in done.items() if k.startswith('min/') and v['stars'] >= 1), 'of 11 | points', pts, 'to', pg.evaluate(COURSE)['pts'], '| station', pg.inner_text('.station[data-unit="min"] .st-m'))
-    pg.click('#r-next'); pg.wait_for_timeout(500)
+    pg.click('#r-next'); pg.wait_for_timeout(500); begin(pg)
     print('  next unit   :', pg.inner_text('#cs-unit'), '|', pg.inner_text('#cs-title')); pg.click('#stop'); pg.wait_for_timeout(200)
 
     # Today's set, with a short minute, start to end card
     pg.evaluate("window.__ctRampSecs = 8")
     pg.click('#cs-leave'); pg.wait_for_timeout(300)
     print('before the set:', hdr(pg))
-    pg.click('#set-go'); pg.wait_for_timeout(500)
+    pg.click('#set-go'); pg.wait_for_timeout(500); begin(pg)
     print("today's set   : view", pg.evaluate("document.body.dataset.view"), '| button', pg.inner_text('#set-go'), '| card:', pg.inner_text('#cs-unit'), '|', pg.inner_text('#cs-title'), '| playing', pg.inner_text('#play-label'))
     for i in range(4):
         ok = wait_result(pg, 25)
@@ -123,7 +124,7 @@ with sync_playwright() as p:
             pg.wait_for_timeout(5600)
     print('end card      :', result(pg))
     pg.screenshot(path='/tmp/shots/game-test-set-end.png')
-    pg.click('#r-next'); pg.wait_for_timeout(400)
+    pg.click('#r-next'); pg.wait_for_timeout(400); begin(pg)
     print('back to path  : player shown', vis('#desk'), '|', hdr(pg))
 
     # The ring and the streak across days, with practice time sped up 120 times
@@ -159,7 +160,7 @@ with sync_playwright() as p:
           '| next up', pg.inner_text('.stn.next .st-t'), '| set goal-sized:', pg.evaluate("document.querySelectorAll('#path .node.done').length") >= 0)
 
     # set length follows the goal: the set's picks for 10 minutes
-    pg.click('#set-go'); pg.wait_for_timeout(400)
+    pg.click('#set-go'); pg.wait_for_timeout(400); begin(pg)
     print('set at 10 min :', pg.inner_text('#cs-unit')); pg.click('#cs-setstop'); pg.wait_for_timeout(200)
     pg.context.close()
 
@@ -169,15 +170,15 @@ with sync_playwright() as p:
         'maj/5th': {'n': 1, 'bpm': 0, 'at': 1772409600000, 'stars': 0}, 'maj/7th': {'n': 2, 'bpm': 190, 'at': 1772409600000, 'stars': 3}}}}
     pg = page(b, "window.__ctToday = '2026-03-03'", saved)
     for line in pg.evaluate("window.__ctSetPlan()"): print('set picks     :', line)
-    pg.click('#set-go'); pg.wait_for_timeout(400)
+    pg.click('#set-go'); pg.wait_for_timeout(400); begin(pg)
     print('  first       :', pg.inner_text('#cs-unit'), '|', pg.inner_text('#cs-title'), '| tempo', pg.input_value('#tempo-num'))
     # play the set through to the review that starts near its best (a 30 s minute here)
     pg.evaluate("window.__ctRampSecs = 30"); check(pg, '#countin', False); close(pg)
-    pg.click('#cs-setstop'); pg.wait_for_timeout(200); pg.click('#set-go'); pg.wait_for_timeout(400)
+    pg.click('#cs-setstop'); pg.wait_for_timeout(200); pg.click('#set-go'); pg.wait_for_timeout(400); begin(pg)
     for i in range(3):
         wait_result(pg, 45)
         print('  set step %d  : %s | %s' % (i + 1, pg.inner_text('#cs-title'), result(pg)))
-        if i < 2: pg.click('#r-next'); pg.wait_for_timeout(500); print('               starts at', pg.input_value('#tempo-num'), 'bpm')
+        if i < 2: pg.click('#r-next'); pg.wait_for_timeout(500); begin(pg); print('               starts at', pg.input_value('#tempo-num'), 'bpm')
     pg.context.close()
 
     # ---------- old saved progress turns into stars
@@ -194,7 +195,7 @@ with sync_playwright() as p:
         print('door %-9s: next up %s | chapters: %s | skipped stations %d | locked nothing: Start on a skipped unit works' % (door, pg.inner_text('.stn.next .st-t').replace('\n', ' '),
               [x.replace('\n', ' ') for x in pg.locator('.chap-h').all_inner_texts()], pg.locator('.stn.skipped').count()), end='')
         pg.click('.chap-h[data-n="1"]'); pg.wait_for_timeout(150); pg.click('.station[data-unit="dom"]'); pg.wait_for_timeout(150)
-        pg.click('.stn.open [data-act="start"]'); pg.wait_for_timeout(400)
+        pg.click('.stn.open [data-act="start"]'); pg.wait_for_timeout(400); begin(pg)
         print(' ->', pg.inner_text('#cs-title'), pg.inner_text('#play-label'))
         pg.context.close()
 
@@ -204,8 +205,8 @@ with sync_playwright() as p:
         pg.click('[data-place="new"]'); pg.wait_for_timeout(300)
         no_countin(pg)
         check(pg, '#test-on'); pg.wait_for_timeout(300); fill(pg, '#mic-latency', '0'); close(pg)
-        pg.click('.d-btns [data-act="prove"]'); pg.wait_for_timeout(300)
-        print('test mode, %s: %s' % (name, pg.inner_text('#cs-status')))
+        pg.click('.stn.open [data-act="test"]'); pg.wait_for_timeout(300)
+        print('test mode, %s, testing out of the unit: %s' % (name, pg.inner_text('#cs-status')))
         print('  card shown  :', wait_result(pg, 20)); print('  result      :', result(pg)); print('               ', stars(pg, 'maj/root'), '| mic', pg.evaluate(COURSE)['done'].get('maj/root', {}).get('mic'))
         pg.context.close()
     b.close()

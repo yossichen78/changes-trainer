@@ -876,6 +876,33 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
 .where-list { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 14px; }
 .where-list dt { font-weight: 700; }
 .where-list dd { margin: 0; color: var(--muted); }
+
+/* the brief: what a drill is, shown on the stage before it plays */
+.brief[hidden] { display: none; }
+.b-where { margin: 0 0 2px; font-size: 14px; opacity: 0.72; }
+.b-list { list-style: none; margin: 10px 0 8px; padding: 0; display: grid; gap: 7px; max-width: 60ch; text-align: left; font-size: 15px; line-height: 1.4; }
+.b-list li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; }
+.b-list strong { font-weight: 700; }
+.b-list span { opacity: 0.86; }
+.b-count { margin: 2px 0 0; font-size: 14px; opacity: 0.72; font-variant-numeric: tabular-nums; }
+.node-k { font-size: 9.5px; font-weight: 700; color: var(--good); }
+.node.sel .node-k { color: inherit; }
+@media (max-height: 520px) { /* a phone on its side: the title, one line and the two buttons */
+  .brief { padding: 10px 14px; gap: 4px; }
+  .brief .b-list li:not(:first-child), .brief #b-tip { display: none; }
+  .brief .b-list { margin: 2px 0; }
+  .brief .r-head { font-size: 26px; }
+  body.brief-on .lesson { display: none; }
+}
+@media (max-width: 520px) {
+  .b-list { font-size: 14px; margin: 6px 0; gap: 5px; }
+  .b-list li { grid-template-columns: 78px minmax(0, 1fr); gap: 8px; }
+  .brief .b-opt, .brief .wide { display: none; }
+  body.brief-on .lesson { display: none; } /* the brief says all of it; give it the room */
+  .brief .r-btns { flex-wrap: nowrap; width: 100%; }
+  .brief .r-next { flex: 2 1 0; min-width: 0; }
+  .brief #b-skip { flex: 1 1 0; min-width: 0; white-space: nowrap; }
+}
 </style>
 </head>
 <body data-view="practice">
@@ -972,7 +999,7 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
       <span class="cs-status" id="cs-status" role="status"></span>
     </div>
     <div class="cs-btns">
-      <button type="button" id="cs-prove" class="btn ghost">I know this</button>
+      <button type="button" id="cs-prove" class="btn" title="Mark this step as known and go to the next one">I know this, skip it</button>
       <button type="button" id="cs-next" class="btn ghost">Next step</button>
       <button type="button" id="cs-setstop" class="btn ghost" hidden>Stop the set</button>
       <button type="button" id="cs-expand" class="btn ghost">Open in the full tool</button>
@@ -1003,6 +1030,17 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
         <button type="button" role="radio" data-val="deg">Degrees</button><button type="button" role="radio" data-val="note">Notes</button>
       </div>
     </div>
+  </section>
+  <section class="result brief" id="brief" aria-labelledby="b-head" hidden>
+    <p class="b-where" id="b-where"></p>
+    <h3 class="r-head" id="b-head"></h3>
+    <p class="r-facts" id="b-tip"></p>
+    <ul class="b-list" id="b-list"></ul>
+    <div class="r-btns">
+      <button type="button" class="r-next" id="b-start">Start</button>
+      <button type="button" class="btn ghost" id="b-skip">I know this<span class="wide">, skip it</span></button>
+    </div>
+    <p class="b-count" id="b-count" hidden></p>
   </section>
   <section class="result" id="result" aria-live="polite" aria-labelledby="r-head" hidden>
     <div class="r-stars" id="r-stars" role="img"></div>

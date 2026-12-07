@@ -61,3 +61,11 @@ def close(pg):
     if pg.evaluate("!![...document.querySelectorAll('[data-layer]')].find(l => !l.hidden)"):
         pg.keyboard.press('Escape')
         pg.wait_for_timeout(60)
+
+
+def begin(pg):
+    """A drill opens on its brief; press its Start if it is showing."""
+    pg.wait_for_timeout(150)
+    if pg.locator('#brief').is_visible():
+        pg.click('#b-start')
+        pg.wait_for_timeout(150)

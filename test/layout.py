@@ -110,9 +110,13 @@ with sync_playwright() as p:
         pg.click('#g-ring'); pg.wait_for_timeout(100); pg.mouse.click(w - 3, h // 2); pg.wait_for_timeout(60)
         print('              goal popover: open', op, '| inside', ins, '| Esc', esc, '| focus back', foc, '| outside click closes', pg.is_hidden('#pop-goal'))
         check(pg, '#countin', False); close(pg)
-        pg.click('.d-btns [data-act="prove"]'); pg.wait_for_timeout(600)
+        pg.click('.d-btns [data-act="start"]'); pg.wait_for_timeout(500)
+        floor('brief')
+        print('              brief: Start', pg.evaluate(ONSCREEN, '#b-start'), '| I know this', pg.evaluate(ONSCREEN, '#b-skip'))
+        pg.click('#b-skip'); pg.wait_for_timeout(400); pg.click('#b-start'); pg.wait_for_timeout(600)
         floor('in a step')
-        for _ in range(60):
+        pg.click('#stop'); pg.wait_for_timeout(200); pg.click('.stn.open [data-act="test"]'); pg.wait_for_timeout(400)
+        for _ in range(120):
             if pg.is_visible('#result'): break
             pg.wait_for_timeout(200)
         floor('result')
