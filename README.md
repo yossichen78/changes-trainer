@@ -20,12 +20,23 @@ kept in the browser.
 
 One HTML file, two views switched by the address hash:
 
-- `#/practice`: the whole tool. The Tutorial button walks through its sections.
-- `#/course`: the syllabus beside the same tool cut down to what the current
-  step needs (fretboard, playback, tab, notation, and the chart when there is
-  more than one chord). "Open in the full tool" switches view and keeps the step.
+- `#/practice`: the whole tool, laid out as a practice desk in three zones. At
+  the top, what you play: the tune and key, then the pattern as one row of
+  chips that each open their choices in a small popover ("More" holds lead-in
+  notes, scales on dominant 7ths, each time round and the templates). In the
+  middle, the instrument: a dark stage with the chord that is sounding, the
+  fretboard and the position. At the bottom, the paper: the chart beside the
+  line as tab or notation; under 1000 px these are three tabs. The transport
+  (back, play, forward, stop, tempo, the current chord, the loop) is a bar
+  fixed to the bottom of the window. Occasional jobs open in a sheet from the
+  top bar: Tune (from the tune name), Saved, Sound, Help (keys and the tour).
+- `#/course`: the syllabus beside the same player, which shows the lesson card,
+  the fretboard and the paper (no chart for one-chord steps). Under 1000 px the
+  player comes first and the syllabus follows. "Open in the full tool" switches
+  view and keeps the step.
 
-There is one player; the views only choose which of its sections are shown.
+On a screen at least 600 px wide and 600 px tall the page fits the window and
+the chart and the line scroll inside it; smaller screens scroll as a page.
 
 ## Layout
 
@@ -64,7 +75,20 @@ of them; set `CHROME` if Chrome is not at `/usr/bin/google-chrome`:
 python3 test/transport.py
 ```
 
-They print what they observe rather than asserting, so read the output.
+They print what they observe rather than asserting, so read the output; each
+ends with `ERRORS: [...]`, which should be empty. All of them:
+
+```sh
+python3 build.py && for t in browser trainer exercises layout testmode transport scales course tour; do python3 test/$t.py; done
+```
+
+`test/_env.py` has small helpers that open the popover or sheet holding a
+control before using it (`pick(pg, 'material', 'scale')`, `select`, `check`,
+`fill`). `test/layout.py` checks the layout at 390×844, 844×390, 820×1180,
+1180×820 and 1440×900: no sideways scrolling, 40 px touch targets, Play on
+screen, popovers and sheets opening inside the window and closing with Esc
+(focus back on what opened them) or an outside click, and settings surviving a
+reload.
 
 ## Deploy
 
@@ -75,7 +99,8 @@ be set to "GitHub Actions" once, under Settings → Pages.
 ## Storage
 
 Settings, exercises and templates are kept in the browser's `localStorage`
-(key `changes-trainer-v1`). Exercises can be passed between people as share
+(key `changes-trainer-v1`). Older saves may hold `order` and `folds` from the
+draggable, folding layout; they are ignored and dropped on the next save. Exercises can be passed between people as share
 codes (`CT1.…`). When the page runs as a Claude artifact it also syncs
 exercises to that artifact's per-user storage; everywhere else that code is
 inactive.
