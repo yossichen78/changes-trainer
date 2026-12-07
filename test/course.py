@@ -1,5 +1,6 @@
 """The course: entering a step, the minute that speeds up, progress, and leaving. The minute is 20 s here."""
 import _env
+from _env import pick, select, check, fill, click, close, checked
 from playwright.sync_api import sync_playwright
 errors=[]
 with sync_playwright() as p:
@@ -11,15 +12,16 @@ with sync_playwright() as p:
     pg.on('pageerror', lambda e: errors.append('PAGEERROR '+str(e)))
     pg.goto(_env.URL); pg.wait_for_timeout(400)
     vis = lambda sel: pg.locator(sel).is_visible()
-    print('on arrival    : view', pg.evaluate("document.body.dataset.view"), '| course page shown', vis('#course-page'), '| tune section shown', vis('#tune-fold'))
+    print('on arrival    : view', pg.evaluate("document.body.dataset.view"), '| course page shown', vis('#course-page'), '| tune line shown', vis('#tune-line'), '| pattern shown', vis('#pattern-row'))
     pg.click('.views a[data-view="course"]'); pg.wait_for_timeout(300)
-    print('course page   : view', pg.evaluate("document.body.dataset.view"), '| hash', pg.evaluate("location.hash"), '| syllabus', vis('#course-list'), '| tool shown', vis('.wrap'), '| tune section', vis('#tune-fold'))
+    print('course page   : view', pg.evaluate("document.body.dataset.view"), '| hash', pg.evaluate("location.hash"), '| syllabus', vis('#course-list'), '| player shown', vis('#desk'), '| tune line', vis('#tune-line'))
     st = lambda: pg.inner_text('#cs-status')
     state = lambda: pg.evaluate("JSON.parse(localStorage.getItem('changes-trainer-v1')).course")
     print('first visit   :', pg.inner_text('#course-cur'), '|', pg.inner_text('#course-meta'), '| button:', pg.inner_text('#course-go'),
           '| units', pg.locator('.unit').count(), 'steps', pg.locator('.cs-row').count(), '| open units', pg.locator('.unit[open]').count(), '| strip hidden', pg.is_hidden('#course-strip'))
-    pg.click('#course-go'); pg.wait_for_timeout(300); pg.evaluate("document.getElementById('sound-fold').open = true"); pg.uncheck('#countin')
-    print('embedded tool : fretboard', vis('#stage-fold'), '| playback', vis('#play-fold'), '| tab', vis('#line-fold'), '| notation', vis('#notation-fold'), '| chart', vis('#chart-fold'), '| tune', vis('#tune-fold'), '| pattern', vis('#pattern-fold'), '| lesson card first', pg.evaluate("document.querySelector('.wrap').firstElementChild.id"))
+    pg.click('#course-go'); pg.wait_for_timeout(300); check(pg, '#countin', False); close(pg)
+    print('embedded tool : fretboard', vis('#stage'), '| transport', vis('#transport'), '| tab', vis('#tab'), '| notation switch', vis('.switch [data-line="staff"]'), '| chart', vis('#chart-pane'), '| tune', vis('#tune-line'), '| pattern', vis('#pattern-row'), '| Saved', vis('#open-saved'),
+          '| lesson card first', pg.evaluate("[...document.querySelectorAll('#desk > *')].find(e => e.offsetParent !== null).id"), '| syllabus beside', pg.evaluate("document.getElementById('course-page').getBoundingClientRect().right <= document.getElementById('desk').getBoundingClientRect().left"))
     print('step 1        :', pg.inner_text('#cs-unit'), '|', pg.inner_text('#cs-title'), '|', pg.inner_text('#tune-name'), '|', pg.inner_text('#line-meta'), '| tempo', pg.input_value('#tempo-num'))
     print('               ', st(), '| buttons:', [x for x in pg.locator('.cs-btns button:visible').all_inner_texts()])
     pg.click('#play'); pg.wait_for_timeout(5000)
@@ -38,25 +40,25 @@ with sync_playwright() as p:
     print('after reload  :', pg.inner_text('#course-cur'), '|', pg.inner_text('#course-meta'), '| strip', pg.is_visible('#course-strip'), '| cur rows', pg.locator('.cs-row.cur').count(), '| button:', pg.inner_text('#course-go'))
     # a step with its own scales, far down the list
     print('               view', pg.evaluate("document.body.dataset.view"))
-    pg.evaluate("document.querySelectorAll('details').forEach(d => d.open = true)")
+    pg.evaluate("document.querySelectorAll('details.unit').forEach(d => d.open = true)")
     pg.click('.cs-row[data-step="colours/m-all"]'); pg.wait_for_timeout(300)
-    print('               chart shown for a cadence', vis('#chart-fold'))
+    print('               chart shown for a cadence', vis('#chart-pane'))
     print('colours step  :', pg.inner_text('#cs-title'), '|', pg.inner_text('#line-meta'), '| scales:', pg.locator('.bar .sc-t').all_inner_texts()[:3], '| picked', pg.locator('.sc.picked').count())
     pg.click('.cs-row[data-step="tune-blue-bossa/enclosure"]'); pg.wait_for_timeout(300)
     print('tune step     :', pg.inner_text('#cs-unit'), '|', pg.inner_text('#tune-name'), '|', pg.inner_text('#line-meta'), '|', pg.inner_text('#sound-sum').split(' · ')[0])
     # stopping mid-minute starts the minute over; changing the tune by hand leaves the course
     pg.click('#play'); pg.wait_for_timeout(2500); pg.click('#stop'); print('stopped       :', st(), '| tempo', pg.input_value('#tempo-num'))
     pg.click('#cs-expand'); pg.wait_for_timeout(300)
-    print('expanded      : view', pg.evaluate("document.body.dataset.view"), '| tune section', vis('#tune-fold'), '| lesson card over transport', pg.evaluate("document.getElementById('course-strip').parentElement.className"), '| button', pg.inner_text('#cs-expand'))
-    pg.select_option('#song', 'misty'); pg.wait_for_timeout(200)
+    print('expanded      : view', pg.evaluate("document.body.dataset.view"), '| tune line', vis('#tune-line'), '| lesson card shown', vis('#course-strip'), '| tip hidden', pg.is_hidden('#cs-tip'), '| button', pg.inner_text('#cs-expand'), '| line still', pg.inner_text('#line-meta')[:30])
+    select(pg, '#song', 'misty'); pg.wait_for_timeout(200); close(pg)
     print('tune by hand  : strip hidden', pg.is_hidden('#course-strip'), '|', pg.inner_text('#course-cur'), '| button:', pg.inner_text('#course-go'))
     pg.click('.views a[data-view="course"]'); pg.wait_for_timeout(300)
-    print('back, no step : tool shown', vis('.wrap'), '| button:', pg.inner_text('#course-go'))
+    print('back, no step : player shown', vis('#desk'), '| button:', pg.inner_text('#course-go'))
     pg.click('#course-reset'); print('reset, 1 tap  :', pg.inner_text('#course-reset'), '|', pg.inner_text('#course-meta'))
     pg.click('#course-reset'); print('reset, 2 taps :', pg.inner_text('#course-reset'), '|', pg.inner_text('#course-meta'))
     # one note at a time, by hand
     pg.click('.views a[data-view="practice"]'); pg.wait_for_timeout(300)
-    pg.click('button[data-val="tone"]'); pg.click('.seg[data-key="startTone"] button[data-val="1"]'); pg.wait_for_timeout(150)
-    print('one note      :', pg.inner_text('#line-meta'), '| label:', pg.inner_text('#l-start'), '| dots', pg.locator('#fb .dot, #fb circle.d').count())
+    pick(pg, 'material', 'tone'); pick(pg, 'startTone', '1'); pg.wait_for_timeout(150)
+    print('one note      :', pg.evaluate("document.getElementById('line-meta').textContent"), '| label:', pg.evaluate("document.getElementById('l-start').textContent"), '| chip', pg.inner_text('.chip[data-chip="startTone"]'), '| dots', pg.locator('#fb .dot, #fb circle.d').count())
     b.close()
 print('ERRORS:', errors)
