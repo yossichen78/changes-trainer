@@ -3,7 +3,8 @@ import os
 import pathlib
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-URL = (ROOT / 'dist' / 'index.html').as_uri()
+HOME = (ROOT / 'dist' / 'index.html').as_uri()  # a first visit lands on the intro page
+URL = HOME + '#/practice'
 WAV = str(ROOT / 'test' / 'three-notes.wav')
 CHROME = os.environ.get('CHROME', '/usr/bin/google-chrome')
 

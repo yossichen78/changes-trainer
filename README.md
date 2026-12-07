@@ -20,6 +20,7 @@ kept in the browser.
 
 One HTML file, two views switched by the address hash:
 
+- `#/`: the intro page, with the way in to Practice and to the Course. A first visit lands here; after that the page reopens where you left it. A first visit to Practice also gets a pointer to Help.
 - `#/practice`: the whole tool, laid out as a practice desk in three zones. At
   the top, what you play: the tune and key, then the pattern as one row of
   chips that each open their choices in a small popover ("More" holds lead-in

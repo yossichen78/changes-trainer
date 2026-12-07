@@ -32,7 +32,7 @@
     songId: 'autumn-leaves', transpose: 0, tempo: 96, countIn: true, click24: false, swing: false,
     material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth', pos: 5, span: 5,
     approach: 'none', domRule: 'chart', scalePicks: {}, style: 'auto',
-    course: { cur: null, done: {} }, view: 'practice',
+    course: { cur: null, done: {} }, view: 'practice', helpSeen: false,
     labels: 'deg', loop: null, tabFull: false,
     vol: { click: 0.7, chords: 0.55, bass: 0.6, line: 0.7 }, custom: [],
     trainer: { on: false, from: 80, to: 140, step: 5 },
@@ -48,6 +48,7 @@
     let saved = null;
     try { saved = JSON.parse(localStorage.getItem(STORE_KEY)); } catch (e) { /* storage may be unavailable */ }
     FRESH = !saved;
+    if (saved && saved.helpSeen === undefined) S.helpSeen = true; // someone who was here before the pointer existed
     for (const src of [saved, extra]) {
       if (!src || typeof src !== 'object') continue;
       for (const k of Object.keys(DEFAULTS)) if (src[k] !== undefined) S[k] = src[k];
@@ -1608,20 +1609,60 @@
   /* ---------- pages: Practice is the whole tool, Course is the syllabus beside a cut-down tool ---------- */
   function relayout() { renderTab(); drawFretboard(); if (P.playing) { V.bar = -1; V.ci = -1; } else showIdle(); }
   function setView(view, quiet) {
-    S.view = view === 'course' ? 'course' : 'practice';
-    document.body.dataset.view = S.view;
-    document.querySelectorAll('.views a').forEach((a) => { if (a.dataset.view === S.view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    const v = view === 'home' ? 'home' : view === 'course' ? 'course' : 'practice';
+    if (v !== 'home') S.view = v; // the intro page is somewhere you pass through, not somewhere you come back to
+    document.body.dataset.view = v;
+    document.querySelectorAll('.views a').forEach((a) => { if (a.dataset.view === v) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
     Layer.close(false);
+    $('nudge').hidden = true;
+    if (v === 'home') { if (P.playing) pause(); heroStart(); if (!quiet) window.scrollTo(0, 0); return; }
+    heroStop();
+    if (!S.helpSeen && (window.__ctNudge || !navigator.webdriver)) $('nudge').hidden = false;
     courseStrip();
     showPaper();
     if (M.an) relayout();
     if (!quiet) { saveState(); window.scrollTo(0, 0); }
   }
   function wireViews() {
-    const fromHash = () => (location.hash.indexOf('course') >= 0 ? 'course' : location.hash.indexOf('practice') >= 0 ? 'practice' : null);
-    window.addEventListener('hashchange', () => { const v = fromHash(); if (v && v !== S.view) setView(v); });
+    const fromHash = () => { const h = location.hash; return h.indexOf('course') >= 0 ? 'course' : h.indexOf('practice') >= 0 ? 'practice' : (h === '#/' || h.indexOf('home') >= 0) ? 'home' : null; };
+    window.addEventListener('hashchange', () => { const v = fromHash(); if (v && v !== document.body.dataset.view) setView(v); });
+    const seen = () => { S.helpSeen = true; $('nudge').hidden = true; saveState(); };
+    $('nudge-x').addEventListener('click', seen);
+    $('open-help').addEventListener('click', seen);
+    $('nudge-help').addEventListener('click', () => { seen(); $('open-help').click(); });
     $('cs-expand').addEventListener('click', () => { location.hash = S.view === 'course' ? '#/practice' : '#/course'; });
-    setView(fromHash() || S.view, true);
+    setView(fromHash() || (FRESH ? 'home' : S.view), true); // a first visit lands on the intro page
+  }
+
+  /* ---------- home: the fretboard on the intro page walks a line through a 2-5-1, silently ---------- */
+  const HERO = { timer: 0 };
+  function heroStop() { clearInterval(HERO.timer); HERO.timer = 0; }
+  function heroStart() {
+    heroStop();
+    const host = $('hero-fb');
+    host.textContent = '';
+    const an = E.analyze(E.DRILLS.find((d) => d.id === 'drill-251'), 0);
+    const notes = E.generateLine(an, { from: 0, to: 3 }, { material: 'arp', mode: 'connect', startTone: 0, dir: 1, subdiv: 'eighth', pos: 5, span: 5, approach: 'none' }).notes;
+    const W = 560, H = 196, X0 = 14, FW = (W - 28) / 7, Y0 = 18, GAP = 32; // frets 4 to 10
+    const svg = sv('svg', { viewBox: '0 0 ' + W + ' ' + H }, host);
+    for (let k = 0; k <= 7; k++) sv('line', { class: 'h-fret', x1: X0 + k * FW, x2: X0 + k * FW, y1: Y0, y2: Y0 + 5 * GAP }, svg);
+    for (let st = 0; st < 6; st++) sv('line', { class: 'h-str', x1: X0, x2: W - X0, y1: Y0 + st * GAP, y2: Y0 + st * GAP, 'stroke-width': 1 + st * 0.35 }, svg);
+    const dots = new Map();
+    notes.forEach((n) => {
+      const key = n.s + ':' + n.f;
+      if (!dots.has(key)) dots.set(key, sv('circle', { class: 'h-dot', cx: X0 + (n.f - 4 + 0.5) * FW, cy: Y0 + (5 - n.s) * GAP, r: 12 }, svg));
+    });
+    let i = -1;
+    const step = () => {
+      i = (i + 1) % notes.length;
+      const n = notes[i];
+      if (i === 0) dots.forEach((d) => d.classList.remove('was'));
+      dots.forEach((d) => { if (d.classList.contains('on')) { d.classList.remove('on'); d.classList.add('was'); } });
+      dots.get(n.s + ':' + n.f).classList.add('on');
+      $('hero-chord').textContent = chordText(an.bars[n.bar].chords[n.ci]);
+    };
+    step();
+    if (!reduceMotion) HERO.timer = setInterval(step, 400);
   }
 
   // A bar is about to start at audio time `time`. The minute is counted in playing time, bar by bar.
@@ -1821,7 +1862,6 @@
     $('coach-next').addEventListener('click', () => tourShow(TOUR.i + 1 < TOUR_STEPS.length ? TOUR.i + 1 : -1));
     $('coach-course').addEventListener('click', () => { tourShow(-1); location.hash = '#/course'; });
     // a first visit gets the offer; a browser driven by a test script does not
-    if (FRESH && !navigator.webdriver && S.view === 'practice') tourShow(0);
   }
 
   /* ---------- pattern templates: the pattern settings, for any tune ---------- */
