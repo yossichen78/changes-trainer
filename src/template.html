@@ -161,20 +161,6 @@ input[type="range"] { accent-color: var(--root); min-height: var(--tap); margin:
 .chip.more.set { color: var(--ink); }
 .chip.more.set::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ink); }
 
-/* lesson card: the course step that is on */
-.lesson { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 12px 16px; border-radius: var(--r3); background: var(--surface); box-shadow: inset 4px 0 0 var(--hit); }
-.cs-text { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.cs-unit { font-size: 13px; color: var(--muted); font-weight: 600; }
-.cs-text strong { font-family: var(--font-display); font-stretch: 80%; font-size: 20px; line-height: 1.15; }
-.cs-status { font-weight: 600; font-variant-numeric: tabular-nums; }
-.cs-btns { display: flex; flex-wrap: wrap; gap: 6px; }
-.cs-btns .btn { font-size: 14px; }
-/* on Practice the step stays in view, in one line */
-body[data-view="practice"] .lesson { padding: 6px 8px 6px 16px; gap: 6px 14px; }
-body[data-view="practice"] .lesson .cs-text { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
-body[data-view="practice"] .lesson strong { font-size: 17px; }
-body[data-view="practice"] #cs-tip { display: none; }
-
 /* stage: the chord that is sounding, the fretboard, and where on the neck */
 .stage {
   background: var(--stage); color: var(--stage-ink); border-radius: var(--r3); padding: 16px 20px;
@@ -447,52 +433,236 @@ body[data-view="practice"] #line-meta:not(.warn) { display: none; }
   @keyframes sheet-in { from { transform: translateX(24px); opacity: 0; } }
 }
 
-/* ---------- tutorial card ---------- */
-.coach { position: fixed; right: 16px; bottom: calc(var(--tp-h) + 12px); z-index: 70; width: min(360px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; background: var(--ink); color: var(--paper); border-radius: var(--r3); box-shadow: var(--lift); }
+/* ---------- warm-up: the quest card on Practice ---------- */
+.coach { position: fixed; right: 16px; bottom: calc(var(--tp-h) + 12px); z-index: 70; width: min(350px, calc(100vw - 24px)); display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; background: var(--ink); color: var(--paper); border-radius: var(--r3); box-shadow: var(--lift); }
 .coach.at-left { right: auto; left: 16px; }
 .coach.at-top { bottom: auto; top: calc(var(--bar-h) + 12px); }
-.coach-top { display: flex; align-items: center; justify-content: space-between; }
-.coach-n { font-size: 13px; opacity: 0.7; }
-.coach-x { width: 32px; height: 32px; margin: -6px -6px -6px 0; font-size: 22px; line-height: 1; color: inherit; background: none; border: 0; border-radius: var(--r1); cursor: pointer; }
-.coach strong { font-family: var(--font-display); font-stretch: 80%; font-size: 19px; }
+.coach-top { display: flex; align-items: center; gap: 10px; }
+.coach-n { font-size: 13px; font-weight: 600; }
+.coach-pts { font-size: 12.5px; opacity: 0.65; margin-right: auto; }
+.coach-x { width: var(--tap); height: var(--tap); margin: -6px -8px -6px 0; font-size: 22px; line-height: 1; color: inherit; background: none; border: 0; border-radius: var(--r1); cursor: pointer; }
+.coach-pips { display: flex; gap: 2px; margin: 0 -4px; }
+.pip-q { width: var(--tap); height: var(--tap); display: inline-grid; place-items: center; border: 0; border-radius: 50%; background: none; color: color-mix(in srgb, var(--paper) 55%, transparent); cursor: pointer; padding: 0; }
+.pip-q .star { width: 20px; height: 20px; }
+.pip-q.cur { box-shadow: inset 0 0 0 2px var(--hit); }
+.coach strong { font-family: var(--font-display); font-stretch: 80%; font-size: 20px; }
 .coach p { margin: 0; font-size: 14px; line-height: 1.45; }
-.coach-task { padding: 7px 9px; border-radius: var(--r1); background: color-mix(in srgb, var(--paper) 14%, transparent); font-weight: 600; }
-.coach-task.ok { background: var(--good); color: var(--on-good); }
+.coach-task { padding: 6px 9px; border-radius: var(--r1); background: var(--good); color: var(--on-good); font-weight: 700; }
 .coach-btns { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .coach .btn { background: var(--paper); color: var(--ink); border-color: var(--paper); }
 .coach .btn.ghost { background: none; color: var(--paper); border-color: color-mix(in srgb, var(--paper) 45%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .coach.flash { animation: coach-flash 800ms ease-out; }
+  @keyframes coach-flash { from { box-shadow: 0 0 0 4px var(--hit), var(--lift); } }
+}
 .tour-target { outline: 3px solid var(--hit); outline-offset: 3px; }
 
-/* ---------- course page ---------- */
+/* ---------- course page: the header, the doors, the path ---------- */
 .course-page { display: none; }
-body[data-view="course"] .course-page { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 22px var(--gutter) 24px; }
+body[data-view="course"] .course-page { display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 18px var(--gutter) 24px; }
 body[data-view="course"] .setup, body[data-view="course"] #open-saved { display: none; }
 body[data-view="course"]:not(.in-step) .desk { display: none; }
 body[data-view="course"].no-chart .chart-pane, body[data-view="course"].no-chart .paper-tabs [data-pane="chart"] { display: none; }
 body[data-view="course"].no-chart .paper { grid-template-columns: minmax(0, 1fr); }
 body[data-view="course"]:not(.in-step) .shell { max-width: 820px; }
-.course-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
-.course-head h2 { font-size: 28px; font-weight: 800; }
-.prog { flex: 1 1 100%; height: 6px; border-radius: 3px; background: var(--rule); overflow: hidden; }
-.prog i { display: block; height: 100%; width: 0; background: var(--good); border-radius: 3px; }
-.course-cur { flex: 1 1 100%; margin: 0; font-weight: 600; }
-.course-top { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.course-list { display: flex; flex-direction: column; gap: 6px; }
-.unit { border-radius: var(--r2); background: var(--surface); }
-.unit > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 8px 12px; min-height: max(40px, var(--tap)); font-weight: 600; user-select: none; -webkit-user-select: none; border-radius: var(--r2); }
-.unit > summary::-webkit-details-marker { display: none; }
-.u-n { flex: none; width: 24px; height: 24px; display: inline-grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--ink); font-size: 12px; font-variant-numeric: tabular-nums; }
-.u-t { flex: 1 1 auto; min-width: 0; }
-.u-m { flex: none; font-size: 12.5px; font-weight: 500; color: var(--muted); font-variant-numeric: tabular-nums; }
-.u-m.all { color: var(--good); font-weight: 700; }
-.u-steps { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 4px 10px; padding: 0 10px 10px; }
-.cs-row { display: flex; align-items: center; gap: 9px; min-height: max(36px, var(--tap)); padding: 5px 9px; font-size: 14px; text-align: left; color: var(--ink); background: none; border: 1px solid transparent; border-radius: var(--r1); cursor: pointer; }
-.cs-row:hover { background: var(--paper); }
-.cs-row .ck { flex: none; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--muted); }
-.cs-row.done .ck { border-color: var(--good); background: var(--good); box-shadow: inset 0 0 0 3px var(--surface); }
-.cs-row .cs-t { flex: 1 1 auto; min-width: 0; }
-.cs-row .cs-b { flex: none; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.cs-row.cur { border-color: var(--hit); box-shadow: inset 0 0 0 1px var(--hit); font-weight: 600; }
+
+/* stars: earned ones are the colour of the note sounding now */
+.stars { display: inline-flex; gap: 1px; flex: none; }
+.star { width: 1em; height: 1em; flex: none; display: block; }
+.star path { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linejoin: round; opacity: 0.45; }
+.star.on path { fill: var(--hit); stroke: var(--hit); opacity: 1; }
+.star.tiny { width: 13px; height: 13px; }
+
+/* the header: level and points, today's ring and streak, today's set */
+.game { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; }
+.g-level { flex: 1 1 170px; min-width: 0; display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 2px 10px; }
+.g-lv { font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 24px; line-height: 1.1; white-space: nowrap; }
+.g-pts { font-size: 13px; color: var(--muted); font-weight: 600; font-variant-numeric: tabular-nums; justify-self: end; white-space: nowrap; }
+.g-track { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: var(--rule); overflow: hidden; margin-top: 4px; }
+.g-track i { display: block; height: 100%; width: 0; background: var(--ink); border-radius: 3px; transition: width 0.4s ease-out; }
+.g-next { grid-column: 1 / -1; font-size: 12.5px; color: var(--muted); }
+.g-ring { flex: none; display: inline-flex; align-items: center; gap: 10px; min-height: 48px; padding: 2px 10px 2px 2px; border: 0; border-radius: var(--pill); background: none; color: var(--ink); cursor: pointer; text-align: left; }
+.g-ring:hover, .g-ring[aria-expanded="true"] { background: var(--surface); }
+.g-ring svg { width: 46px; height: 46px; transform: rotate(-90deg); flex: none; }
+.ring-bg { fill: none; stroke: var(--rule); stroke-width: 5; }
+.ring-fill { fill: none; stroke: var(--root); stroke-width: 5; stroke-linecap: round; stroke-dasharray: 100 100; stroke-dashoffset: 100; transition: stroke-dashoffset 0.5s ease-out; }
+.g-ring.met .ring-fill { stroke: var(--good); }
+.g-ring-t { display: flex; flex-direction: column; font-size: 13px; color: var(--muted); line-height: 1.3; }
+.g-ring-t b { font-family: var(--font-display); font-stretch: 80%; font-size: 19px; font-weight: 800; color: var(--ink); font-variant-numeric: tabular-nums; }
+.g-streak { font-weight: 600; color: var(--ink); }
+.set-go {
+  flex: none; min-height: 50px; padding: 0 26px; border: 0; border-radius: var(--pill); cursor: pointer;
+  background: var(--root); color: var(--on-root); font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 19px; white-space: nowrap;
+}
+.set-go:hover { filter: brightness(1.06); }
+
+/* placement: three doors */
+.doors { display: flex; flex-direction: column; gap: 10px; }
+.doors h2 { font-size: 28px; font-weight: 800; }
+.door-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
+.door {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-height: 124px; padding: 16px 18px; text-align: left; cursor: pointer;
+  border: 1.5px solid var(--rule); border-radius: var(--r3); background: var(--surface); color: var(--ink);
+}
+.door:hover { border-color: var(--ink); }
+.door strong { font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 22px; line-height: 1.1; }
+.door span { color: var(--muted); font-size: 14px; }
+.link-btn { align-self: flex-start; min-height: var(--tap); padding: 0; border: 0; background: none; color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; text-align: left; }
+
+/* the path: chapters, and units as stations on one line, like inlays on the neck */
+.path { display: flex; flex-direction: column; gap: 4px; }
+.station {
+  width: 100%; display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 52px; padding: 6px 10px 6px 8px;
+  border: 0; border-radius: var(--r2); background: none; color: var(--ink); text-align: left; cursor: pointer;
+}
+.station:hover { background: color-mix(in srgb, var(--surface) 70%, transparent); }
+.mark {
+  width: 30px; height: 30px; border-radius: 50%; justify-self: center; position: relative;
+  background: radial-gradient(closest-side, var(--paper) 64%, transparent 67%), conic-gradient(var(--hit) calc(var(--f, 0) * 360deg), var(--rule) 0);
+}
+.full > .station .mark, .station.full .mark { background: radial-gradient(closest-side, var(--hit) 34%, transparent 37%), radial-gradient(closest-side, var(--paper) 64%, transparent 67%), var(--hit); }
+.st-t { font-weight: 600; font-size: 15.5px; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+.st-m { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tag { font-size: 12.5px; font-weight: 700; color: var(--root); white-space: nowrap; }
+.tag.quiet { color: var(--muted); font-weight: 600; }
+.station.warm { margin-bottom: 4px; }
+.chap { display: flex; flex-direction: column; }
+.chap-h {
+  display: grid; grid-template-columns: 34px minmax(0, 1fr) auto 14px; align-items: center; gap: 12px; min-height: 48px; padding: 6px 10px 6px 8px;
+  border: 0; border-top: 1px solid var(--rule); background: none; color: var(--ink); text-align: left; cursor: pointer;
+}
+.chap-n { justify-self: center; font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 15px; color: var(--muted); }
+.chap-t { font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 21px; line-height: 1.1; }
+.chap-m { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chap-h .caret { justify-self: center; transition: transform 0.15s; }
+.chap.open .chap-h .caret { transform: translateY(1px) rotate(-135deg); }
+.chap.skipped .chap-t { color: var(--muted); }
+.chap-b { margin: -4px 0 4px 54px; font-size: 13.5px; color: var(--muted); }
+.stations { list-style: none; margin: 0 0 8px; padding: 0; }
+.stn { position: relative; }
+/* the line that joins the stations */
+.stn:not(:last-child)::before { content: ""; position: absolute; left: 24px; top: 30px; bottom: -22px; width: 2px; background: var(--rule); }
+.stn .station { position: relative; }
+.stn.next .mark { box-shadow: 0 0 0 3px var(--paper), 0 0 0 5px var(--root); }
+.stn.skipped .mark { opacity: 0.55; }
+.stn.skipped .st-t { color: var(--muted); font-weight: 500; }
+.stn.open > .station { background: var(--surface); border-radius: var(--r2) var(--r2) 0 0; }
+.stn.open > .station .mark { background: radial-gradient(closest-side, var(--surface) 64%, transparent 67%), conic-gradient(var(--hit) calc(var(--f, 0) * 360deg), var(--rule) 0); }
+.stn.open.full > .station .mark { background: radial-gradient(closest-side, var(--hit) 34%, transparent 37%), radial-gradient(closest-side, var(--surface) 64%, transparent 67%), var(--hit); }
+
+/* an open unit: the steps as nodes, the chosen step, the test out */
+.unit-open { position: relative; display: flex; flex-direction: column; gap: 12px; padding: 4px 14px 14px 54px; margin-bottom: 6px; background: var(--surface); border-radius: 0 0 var(--r2) var(--r2); }
+.nodes { display: flex; flex-wrap: wrap; gap: 6px; }
+.node {
+  width: 42px; min-height: 50px; display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 4px 0;
+  border: 1.5px solid var(--rule); border-radius: var(--r2); background: var(--surface); color: var(--ink); cursor: pointer;
+}
+.node:hover { border-color: var(--ink); }
+.node-n { font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 16px; line-height: 1; font-variant-numeric: tabular-nums; }
+.node .stars { font-size: 9.5px; }
+.node.done { border-color: color-mix(in srgb, var(--ink) 45%, var(--rule)); }
+.node.next { border-color: var(--root); border-style: dashed; }
+.node.sel { background: var(--ink); border-color: var(--ink); color: var(--paper); border-style: solid; }
+.node.sel .star:not(.on) path { opacity: 0.6; }
+.node.cur { box-shadow: 0 0 0 2.5px var(--hit); }
+.detail { display: flex; flex-direction: column; gap: 6px; }
+.d-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 12px; }
+.d-t { font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 21px; line-height: 1.15; }
+.d-tip { margin: 0; max-width: 60ch; }
+.targets { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; }
+.targets li { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.targets .stars { font-size: 14px; }
+.targets li:not(.got) .star.on path { fill: none; stroke: currentColor; opacity: 0.7; }
+.targets li.got { color: var(--ink); }
+.bpm-n { font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 19px; font-variant-numeric: tabular-nums; }
+.targets .unit-l { font-size: 13px; margin-left: -10px; }
+.d-best { margin: 0; }
+.d-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.d-btns .btn { min-width: 110px; }
+.testout { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding-top: 10px; border-top: 1px solid var(--rule); }
+.testout .meta { flex: 1 1 220px; }
+.btn.small { min-height: var(--tap); padding: 4px 12px; font-size: 14px; }
+.course-foot { display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--rule); }
+
+/* ---------- lesson card: the step that is on, with its tempo track ---------- */
+.lesson { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding: 12px 16px; border-radius: var(--r3); background: var(--surface); box-shadow: inset 4px 0 0 var(--hit); }
+.cs-text { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cs-unit { font-size: 13px; color: var(--muted); font-weight: 600; }
+.cs-text strong { font-family: var(--font-display); font-stretch: 80%; font-size: 21px; line-height: 1.15; }
+.cs-mid { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.cs-status { font-weight: 600; font-variant-numeric: tabular-nums; font-size: 14px; }
+.cs-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.cs-btns .btn { font-size: 14px; }
+.cs-track { position: relative; height: 44px; margin: 0 18px 0 14px; }
+.cs-track::before { content: ""; position: absolute; left: 0; right: 0; top: 31px; height: 4px; border-radius: 2px; background: var(--rule); }
+.tr-best { position: absolute; left: 0; top: 31px; height: 4px; border-radius: 2px; background: var(--hit); width: 0; }
+.tr-now { position: absolute; top: 25px; width: 4px; height: 16px; margin-left: -2px; border-radius: 2px; background: var(--root); }
+.tr-m { position: absolute; top: 0; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; line-height: 1; color: var(--muted); }
+.tr-m .stars { font-size: 10px; }
+.tr-m b { font-size: 11.5px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.tr-m::after { content: ""; width: 2px; height: 12px; margin-top: 3px; background: currentColor; opacity: 0.6; }
+.tr-m:not(.got) .star.on path { fill: none; stroke: currentColor; opacity: 0.8; }
+.tr-m.got { color: var(--ink); }
+.tr-m.popin .stars { animation: mark-pop 700ms cubic-bezier(0.2, 1.5, 0.4, 1); }
+@keyframes mark-pop { 0% { transform: scale(2.2); } 100% { transform: scale(1); } }
+.tr-m.got .stars { color: var(--hit); }
+@media (prefers-reduced-motion: no-preference) { .tr-now, .tr-best { transition: left 0.3s ease-out, width 0.3s ease-out; } }
+/* on Practice the step stays in view, in one line */
+body[data-view="practice"] .lesson { padding: 6px 8px 6px 16px; gap: 6px 14px; }
+body[data-view="practice"] .lesson .cs-text { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
+body[data-view="practice"] .lesson strong { font-size: 17px; }
+body[data-view="practice"] #cs-tip, body[data-view="practice"] .cs-track { display: none; }
+
+/* ---------- the result card: on the stage, after every run ---------- */
+.stage-wrap { position: relative; min-width: 0; }
+body.result-on .stage-wrap { min-height: 330px; }
+.result {
+  position: absolute; inset: 0; z-index: 5; overflow: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 6px; padding: 20px 18px; text-align: center;
+  background: var(--stage); color: var(--stage-ink); border-radius: var(--r3);
+}
+.r-stars { display: flex; gap: 8px; margin-bottom: 4px; }
+.r-stars .star { width: 62px; height: 62px; }
+.r-stars .star path { stroke: var(--stage-rule); stroke-width: 1.3; opacity: 1; }
+.r-stars .star.on path { stroke: var(--hit); }
+.r-head { margin: 0; font-family: var(--font-display); font-stretch: 76%; font-weight: 800; font-size: clamp(32px, 4vw, 46px); line-height: 1; letter-spacing: -0.015em; }
+.r-facts { margin: 4px 0 0; max-width: 54ch; font-size: 15px; opacity: 0.86; }
+.r-pts { margin: 0; font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 22px; color: var(--hit); }
+.r-pts:empty { display: none; }
+.r-level { margin: 2px 0 0; padding: 5px 14px; border-radius: var(--pill); background: color-mix(in srgb, var(--stage-ink) 12%, transparent); font-weight: 600; font-size: 14.5px; }
+.r-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; width: min(560px, 100%); text-align: left; }
+.r-list li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 10px; align-items: center; }
+.r-list .stars { font-size: 13px; color: var(--stage-ink); }
+/* the end of today's set: the card takes the player's place */
+body.set-end .stage, body.set-end .paper { display: none; }
+body.set-end .result { position: relative; inset: auto; padding: 32px 20px 28px; }
+body.set-end .stage-wrap { min-height: 0; }
+.rl-t { font-weight: 600; }
+.rl-w { grid-column: 2; font-size: 13px; opacity: 0.7; }
+.r-btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 12px; }
+.r-next {
+  min-width: 200px; min-height: 52px; padding: 0 30px; border: 0; border-radius: var(--pill); cursor: pointer;
+  background: var(--root); color: var(--on-root); font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 21px;
+}
+.r-btns .btn.ghost { color: var(--stage-ink); border-color: var(--stage-rule); min-height: 52px; }
+.r-btns .btn.ghost:hover { border-color: var(--stage-ink); }
+.result.fail .r-head { color: var(--stage-ink); }
+.r-count { display: flex; align-items: center; gap: 10px; margin-top: 8px; font-size: 13px; opacity: 0.8; font-variant-numeric: tabular-nums; }
+.r-count-bar { width: 120px; height: 4px; border-radius: 2px; background: var(--stage-rule); overflow: hidden; }
+.r-count-bar i { display: block; height: 100%; width: 100%; background: var(--stage-ink); }
+@media (prefers-reduced-motion: no-preference) {
+  .r-stars .star.new { animation: star-in 520ms cubic-bezier(0.2, 1.4, 0.4, 1) both; animation-delay: var(--d, 0ms); }
+  @keyframes star-in { from { transform: scale(0.2) rotate(-40deg); opacity: 0; } }
+}
+/* the burst: a few stars thrown out once */
+.burst { position: absolute; left: 50%; top: 34%; width: 0; height: 0; pointer-events: none; z-index: 6; }
+.stage-wrap > .burst { top: 45%; }
+.burst i { position: absolute; left: -6px; top: -6px; width: 12px; height: 12px; background: var(--hit); clip-path: polygon(50% 0, 61% 38%, 100% 38%, 69% 61%, 80% 100%, 50% 76%, 20% 100%, 31% 61%, 0 38%, 39% 38%); animation: burst 900ms cubic-bezier(0.1, 0.7, 0.3, 1) forwards; }
+.burst i:nth-child(3n) { background: var(--root); width: 9px; height: 9px; }
+.burst i:nth-child(3n+1) { background: var(--stage-ink); width: 8px; height: 8px; }
+.burst.big i { width: 15px; height: 15px; }
+@keyframes burst { from { transform: translate(0, 0) scale(0.4); opacity: 1; } 70% { opacity: 1; } to { transform: translate(var(--x), var(--y)) scale(1) rotate(80deg); opacity: 0; } }
+.toast { position: fixed; top: calc(var(--bar-h) + 12px); left: 50%; transform: translateX(-50%); z-index: 60; padding: 10px 20px; border-radius: var(--pill); background: var(--ink); color: var(--paper); font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 19px; box-shadow: var(--lift); white-space: nowrap; }
 
 /* ---------- desktop: everything needed to practise on one screen ---------- */
 @media (min-width: 1000px) {
@@ -516,7 +686,6 @@ body[data-view="course"]:not(.in-step) .shell { max-width: 820px; }
   body[data-view="course"].in-step .line-body .tab { flex: 1 1 0; max-height: none; }
   body[data-view="course"].in-step .shell { display: grid; grid-template-columns: 340px minmax(0, 1fr); }
   body[data-view="course"].in-step .course-page { height: calc(100dvh - var(--bar-h) - var(--tp-h)); overflow-y: auto; padding-right: 4px; }
-  body[data-view="course"].in-step .u-steps { grid-template-columns: 1fr; }
 }
 /* narrower: the player first, the syllabus under it */
 @media (max-width: 999px), (max-height: 599px) {
@@ -605,6 +774,23 @@ body[data-view="course"]:not(.in-step) .shell { max-width: 820px; }
   .pop { left: 0 !important; right: 0; top: auto !important; bottom: var(--tp-h); width: auto; max-width: none; border-radius: var(--r3) var(--r3) 0 0; padding: 12px 10px 14px; max-height: calc(100dvh - var(--tp-h) - 64px) !important; }
   .sheet { top: auto; bottom: var(--tp-h); left: 0; width: auto; max-height: calc(100dvh - var(--tp-h) - 40px); border-radius: var(--r3) var(--r3) 0 0; }
   .coach { right: 12px; left: 12px; width: auto; }
+  body[data-view="course"] .course-page { padding-top: 12px; gap: 12px; }
+  .g-lv { font-size: 21px; }
+  .set-go { flex: 1 1 100%; }
+  .door-row { grid-template-columns: minmax(0, 1fr); }
+  .door { min-height: 0; padding: 12px 14px; }
+  .doors h2 { font-size: 24px; }
+  .unit-open { padding-left: 12px; padding-right: 10px; }
+  .stn:not(:last-child)::before { display: none; }
+  .r-stars .star { width: 48px; height: 48px; }
+  .r-next { min-width: 0; flex: 1 1 100%; }
+  .r-btns .btn.ghost { flex: 1 1 0; padding: 6px 10px; }
+  .lesson { padding: 10px 12px; gap: 8px; }
+  .cs-text strong { font-size: 19px; }
+  .cs-btns { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 0 12px; }
+  .cs-btns::-webkit-scrollbar { display: none; }
+  .cs-btns .btn { flex: none; }
+  .cs-track { margin-right: 14px; }
   .coach.at-left { left: 12px; }
   .ed-grid { grid-template-columns: 1fr 1fr; }
   .ed-grid .field:first-child { grid-column: 1 / -1; }
@@ -631,6 +817,14 @@ body[data-view="course"]:not(.in-step) .shell { max-width: 820px; }
   #fb { max-height: max(150px, calc(100dvh - var(--bar-h) - var(--tp-h) - 104px)); }
   .transport { padding-top: 6px; padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)); }
   .play { height: 42px; }
+}
+@media (max-height: 520px) {
+  body.result-on .stage-wrap { min-height: 0; }
+  .result { gap: 2px; padding: 10px 14px; }
+  .r-stars .star { width: 34px; height: 34px; }
+  .r-head { font-size: 28px; }
+  .r-btns { margin-top: 6px; }
+  .r-next, .r-btns .btn.ghost { min-height: 44px; }
 }
 /* touch: every target at least 40 px */
 @media (pointer: coarse) {
@@ -717,24 +911,36 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
   </div>
   <div class="home-facts">
     <div><h3>A line for every chord</h3><p>Single notes, triads, arpeggios or scales, started again on each chord or connected through the changes, with approach notes and enclosures when you want them.</p></div>
-    <div><h3>A course that starts with one note</h3><p>167 one-minute steps, from the root of one chord to whole tunes like Autumn Leaves and Blues for Alice. Each starts slow and speeds up, and your progress is kept.</p></div>
+    <div><h3>A course that starts where you are</h3><p>167 steps from the root of one chord to whole tunes like Autumn Leaves and Blues for Alice. Each earns up to three stars by tempo, and a step you already know takes fifteen seconds to prove.</p></div>
     <div><h3>It listens</h3><p>Turn on test mode and it marks what you play against the line, note by note. The speed trainer raises the tempo every time the loop comes round.</p></div>
   </div>
 </section>
 <aside class="course-page" id="course-page" aria-label="Course">
-  <div class="course-head">
-    <h2>Course</h2>
-    <span class="meta" id="course-meta"></span>
-    <div class="prog" aria-hidden="true"><i id="course-bar"></i></div>
-    <p class="course-cur" id="course-cur"></p>
-    <div class="course-top">
-      <button type="button" id="course-go" class="btn">Start the course</button>
-      <span class="spacer"></span>
-      <button type="button" id="course-reset" class="btn ghost">Reset progress</button>
+  <div class="game" id="game">
+    <div class="g-level">
+      <span class="g-lv" id="g-lv">Woodshed</span>
+      <span class="g-pts" id="g-pts">0 points</span>
+      <span class="g-track" aria-hidden="true"><i id="g-bar"></i></span>
+      <span class="g-next" id="g-next"></span>
     </div>
+    <button type="button" class="g-ring" id="g-ring" data-open="pop-goal" aria-controls="pop-goal" aria-expanded="false" aria-haspopup="dialog">
+      <svg viewBox="0 0 40 40" aria-hidden="true"><circle class="ring-bg" cx="20" cy="20" r="15.9" pathLength="100"/><circle class="ring-fill" id="g-ring-fill" cx="20" cy="20" r="15.9" pathLength="100"/></svg>
+      <span class="g-ring-t"><b id="g-min">0 of 5</b> min today<span class="g-streak" id="g-streak"></span></span>
+    </button>
+    <button type="button" class="set-go" id="set-go">Play today's set</button>
   </div>
-  <p class="hint">From one note on one chord to whole tunes. Each step is one minute that starts slow and speeds up every 4 bars. Steps keep your position and key, so repeat them elsewhere on the neck.</p>
-  <div id="course-list" class="course-list"></div>
+  <div class="doors" id="doors" hidden>
+    <h2>Where do you want to start?</h2>
+    <p class="hint">Every step is open whatever you pick. This only decides what is next up.</p>
+    <div class="door-row">
+      <button type="button" class="door" data-place="new"><strong>New to this</strong><span>Start with one note on one chord.</span></button>
+      <button type="button" class="door" data-place="arps"><strong>I know my arpeggios</strong><span>Start at the 2-5-1s. One chord is marked as skipped.</span></button>
+      <button type="button" class="door" data-place="tunes"><strong>I play tunes</strong><span>Start on Autumn Leaves. The chapters before are marked as skipped.</span></button>
+    </div>
+    <button type="button" class="link-btn" id="door-warm">New to the page? Warm up first: six small quests on the Practice page.</button>
+  </div>
+  <div class="path" id="path"></div>
+  <div class="course-foot"><button type="button" id="course-reset" class="btn ghost small">Reset progress</button></div>
 </aside>
 
 <div class="desk" id="desk">
@@ -760,18 +966,21 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
       <span class="cs-unit" id="cs-unit"></span>
       <strong id="cs-title"></strong>
       <span id="cs-tip"></span>
+    </div>
+    <div class="cs-mid">
+      <div class="cs-track" id="cs-track" role="img"></div>
       <span class="cs-status" id="cs-status" role="status"></span>
     </div>
     <div class="cs-btns">
-      <button type="button" id="cs-slower" class="btn ghost" hidden>Slower</button>
-      <button type="button" id="cs-faster" class="btn ghost" hidden>Faster</button>
-      <button type="button" id="cs-again" class="btn ghost" hidden>The minute again</button>
-      <button type="button" id="cs-next" class="btn">Next step</button>
+      <button type="button" id="cs-prove" class="btn ghost">I know this</button>
+      <button type="button" id="cs-next" class="btn ghost">Next step</button>
+      <button type="button" id="cs-setstop" class="btn ghost" hidden>Stop the set</button>
       <button type="button" id="cs-expand" class="btn ghost">Open in the full tool</button>
       <button type="button" id="cs-leave" class="btn ghost">Leave the course</button>
     </div>
   </section>
 
+  <div class="stage-wrap" id="stage-wrap">
   <section class="stage" id="stage" aria-label="Current chord and fretboard">
     <div class="now">
       <div class="now-label"><span class="beat" id="beat" aria-hidden="true"></span><span id="now-label"></span></div>
@@ -795,6 +1004,21 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
       </div>
     </div>
   </section>
+  <section class="result" id="result" aria-live="polite" aria-labelledby="r-head" hidden>
+    <div class="r-stars" id="r-stars" role="img"></div>
+    <h3 class="r-head" id="r-head"></h3>
+    <p class="r-facts" id="r-facts"></p>
+    <p class="r-pts" id="r-pts"></p>
+    <p class="r-level" id="r-level" hidden></p>
+    <ol class="r-list" id="r-list" hidden></ol>
+    <div class="r-btns">
+      <button type="button" class="r-next" id="r-next">Next</button>
+      <button type="button" class="btn ghost" id="r-again"></button>
+      <button type="button" class="btn ghost" id="r-alt"></button>
+    </div>
+    <div class="r-count" id="r-count" hidden><span id="r-count-t"></span><span class="r-count-bar"><i></i></span></div>
+  </section>
+  </div>
 
   <section class="paper" id="paper" aria-label="Chart and line" data-show="chart" data-line="tab">
     <div class="paper-tabs" role="tablist" aria-label="Show">
@@ -913,6 +1137,13 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
     </div>
   </div>
 </div>
+<div class="pop" id="pop-goal" role="dialog" aria-labelledby="l-goal" data-layer data-pick="close" hidden>
+  <p class="pop-title" id="l-goal">Daily goal</p>
+  <div class="seg" role="radiogroup" aria-labelledby="l-goal" data-goal>
+    <button type="button" role="radio" data-val="5">5 minutes</button><button type="button" role="radio" data-val="10">10 minutes</button><button type="button" role="radio" data-val="15">15 minutes</button>
+  </div>
+  <p class="hint">Minutes of playing, on either page. Today's set is as long as the goal.</p>
+</div>
 <div class="pop" id="pop-span" role="dialog" aria-labelledby="l-span" data-layer data-pick="close" hidden>
   <p class="pop-title" id="l-span">Reach</p>
   <div class="seg" role="radiogroup" aria-labelledby="l-span" data-key="span" data-num="1">
@@ -1027,7 +1258,7 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
   <div class="sheet-body">
     <div class="sec">
       <div class="row"><button type="button" id="tour-open" class="btn">Take the tour</button> <a class="btn ghost" id="go-home" href="#/">Intro page</a></div>
-      <p class="hint">Two minutes, one small thing to try in each part of the page.</p>
+      <p class="hint">The warm-up: six small quests, one in each part of the page, for points.</p>
     </div>
     <div class="sec">
       <h2>What is where</h2>
@@ -1037,7 +1268,7 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
         <dt>Backing rhythm</dt><dd>Under Sound. Swing, bossa nova or ballad; each tune starts with its own.</dd>
         <dt>Templates</dt><dd>Under More, on the pattern row. A template is a pattern you can put on any tune.</dd>
         <dt>Exercises</dt><dd>Under Saved. An exercise keeps the tune, the looped bars, the pattern and the tempo, and can be passed on as a code.</dd>
-        <dt>Course</dt><dd>Its own page: one-minute steps from one note on one chord to whole tunes.</dd>
+        <dt>Course</dt><dd>Its own page: a path of steps from one note on one chord to whole tunes. Each step earns up to three stars by tempo; "Play today's set" picks a short session for you.</dd>
       </dl>
     </div>
     <div class="sec">
@@ -1068,18 +1299,20 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
   <div class="nudge-row"><button type="button" id="nudge-help" class="btn small">Open Help</button><button type="button" id="nudge-x" class="btn ghost small">Not now</button></div>
 </div>
 
-<div class="coach" id="coach" role="dialog" aria-label="Tutorial" hidden>
-  <div class="coach-top"><span class="coach-n" id="coach-n"></span><button type="button" id="coach-x" class="coach-x" aria-label="Close the tutorial">&times;</button></div>
+<div class="coach" id="coach" role="dialog" aria-label="Warm-up" hidden>
+  <div class="coach-top"><span class="coach-n" id="coach-n"></span><span class="coach-pts" id="coach-pts"></span><button type="button" id="coach-x" class="coach-x" aria-label="Close the warm-up">&times;</button></div>
+  <div class="coach-pips" id="coach-pips" role="group" aria-label="Quests"></div>
   <strong id="coach-title"></strong>
   <p id="coach-text"></p>
   <p class="coach-task" id="coach-task" role="status"></p>
   <div class="coach-btns">
-    <button type="button" id="coach-back" class="btn ghost">Back</button>
     <span class="spacer"></span>
-    <button type="button" id="coach-course" class="btn ghost" hidden>Go to the course</button>
-    <button type="button" id="coach-next" class="btn">Next</button>
+    <button type="button" id="coach-course" class="btn" hidden>Go to the course</button>
+    <button type="button" id="coach-next" class="btn ghost">Another quest</button>
   </div>
 </div>
+
+<div class="toast" id="toast" role="status" hidden></div>
 
 <script>
 /*__ENGINE__*/

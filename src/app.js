@@ -86,12 +86,7 @@
     if (!['none', 'below', 'enclosure'].includes(S.approach)) S.approach = 'none';
     if (!['auto', 'swing', 'bossa', 'ballad'].includes(S.style)) S.style = 'auto';
     if (!['practice', 'course'].includes(S.view)) S.view = 'practice';
-    const cz = S.course && typeof S.course === 'object' ? S.course : {};
-    S.course = { cur: typeof cz.cur === 'string' ? cz.cur : null, done: {} };
-    if (cz.done && typeof cz.done === 'object') Object.keys(cz.done).slice(0, 600).forEach((id) => {
-      const d = cz.done[id];
-      if (d && typeof d === 'object') S.course.done[id] = { n: clamp(+d.n || 1, 1, 9999), bpm: clamp(+d.bpm || 0, 0, 300), at: +d.at || 0 };
-    });
+    sanitizeCourse();
     S.swing = !!S.swing && S.subdiv === 'eighth'; // swing is a way of playing 8ths
     if (!['chart', 'melodic', 'harmonic'].includes(S.domRule)) S.domRule = 'chart';
     const sp = S.scalePicks && typeof S.scalePicks === 'object' && !Array.isArray(S.scalePicks) ? S.scalePicks : {};
@@ -372,13 +367,14 @@
 
   function pump() {
     if (!P.playing) return;
+    if (S.course.cur && CR.phase === 'ending') return; // the run is over; the last bar is being judged
     const ahead = document.hidden ? 1.4 : 0.14;
     const now = A.ctx.currentTime;
     if (P.nextTime < now - 0.25) P.nextTime = now + 0.05; // tab was asleep; pick the beat back up
     while (P.nextTime < now + ahead) {
       if (P.countIn > 0) { scheduleCount(P.countIn, P.nextTime); P.countIn--; }
       else {
-        if (S.course.cur && P.tick % M.an.ticksPerBar === 0) courseBar(P.nextTime);
+        if (S.course.cur && P.tick % M.an.ticksPerBar === 0) { courseBar(P.nextTime); if (CR.phase === 'ending') return; }
         scheduleTick(P.tick, P.nextTime);
         P.tick++;
         // round again at the end of the looped bars, or at the end of the form if the playhead is past them
@@ -394,6 +390,9 @@
     let ev = null, beat = false;
     while (P.queue.length && P.queue[0].time <= now) { ev = P.queue.shift(); if (ev.beat) beat = true; }
     if (ev) showTick(ev.tick, ev.chorus, beat);
+    const wall = performance.now();
+    if (P.wall) practiceTick(Math.min(0.5, (wall - P.wall) / 1000));
+    P.wall = wall;
     if (S.course.cur) courseClock(now);
     P.raf = requestAnimationFrame(frame);
   }
@@ -411,6 +410,11 @@
   function play() {
     if (P.playing || !M.total) return;
     if (!A.init()) { $('now-label').textContent = 'This browser has no Web Audio'; return; }
+    if (!$('result').hidden) {
+      if (CR.set && resultTimer) { clearInterval(resultTimer); resultTimer = 0; setNext(); return; } // Play during the set's pause: on to the next step
+      hideResult();
+    }
+    if (S.course.cur && CR.phase === 'done') newRun('free'); // after a run, Play keeps going at this tempo
     const go = () => {
       if (P.playing) return;
       if (P.fresh) {
@@ -419,7 +423,7 @@
         resetScore();
         if (S.trainer.on) { S.tempo = S.trainer.from; showTempo(); }
       }
-      P.fresh = false; P.playing = true; P.queue.length = 0;
+      P.fresh = false; P.playing = true; P.queue.length = 0; P.wall = 0;
       V.stale = true; // the first tick replaces "Ready" or "Paused" even on the bar already shown
       P.tick = barOf(P.tick) * M.an.ticksPerBar;
       P.countIn = S.countIn ? M.an.ticksPerBar : 0;
@@ -436,7 +440,9 @@
   // Pause holds the bar, its chord and shape, and the line as it was being played.
   function pause() {
     if (!P.playing) return;
+    if (S.course.cur && CR.phase === 'ending') { courseChecks(Infinity); return; } // the run is over anyway: show its result
     if (CR.t0 != null) { CR.spent += Math.max(0, A.ctx.currentTime - CR.t0); CR.t0 = null; }
+    CR.hist = []; CR.checks = []; // a hold is four bars in a row
     P.playing = false;
     clearInterval(P.timer); cancelAnimationFrame(P.raf);
     if (T.on) T.scorer.clear(); // notes queued past the pause are not counted
@@ -982,6 +988,7 @@
     if (S.material === 'triad' && S.startTone === 3) S.startTone = 0;
     document.querySelectorAll('.seg').forEach((seg) => {
       const key = seg.dataset.key;
+      if (!key) return; // the daily goal keeps its own choices
       seg.querySelectorAll('button').forEach((b) => {
         const cur = key === 'subdiv' && S.swing && S.subdiv === 'eighth' ? 'swing' : String(S[key]);
         b.setAttribute('aria-checked', String(cur === b.dataset.val));
@@ -1389,6 +1396,7 @@
     }
     const L = T.loop;
     L.total++; L[v.result]++;
+    courseVerdict(v);
     if (v.offset != null) { L.sum += v.offset; L.n++; }
     if (P.lines.get(v.chorus) === V.line) {
       const g = V.tabEls[v.idx];
@@ -1576,34 +1584,124 @@
       .forEach(([song, title]) => unit('tune-' + song, title, song, tune));
     return units;
   })();
-  const STEPS = COURSE.flatMap((u, ui) => u.steps.map((st) => Object.assign(st, { unit: u, un: ui + 1 })));
-  const RAMP_SECS = window.__ctRampSecs > 0 ? window.__ctRampSecs : 60, RAMP_INC = 6; // the hook is for tests
-  const CR = { phase: 'ramp', spent: 0, t0: null, bars: 0, shown: -1 }; // this run of the current step
+  // The path: four chapters of units. A step's number and "next" follow this order.
+  const UNIT = {};
+  COURSE.forEach((u) => { UNIT[u.id] = u; });
+  const CHAPTERS = [
+    { title: 'One chord', blurb: 'Major, minor, dominant and half-diminished, one chord at a time.', units: ['maj', 'min', 'dom', 'hdim'] },
+    { title: 'Cadences', blurb: 'The major and the minor 2-5-1.', units: ['251', 'm251'] },
+    { title: 'Colour', blurb: 'Approach notes, enclosures, and other scales on the 2-5-1s.', units: ['lead', 'colours'] },
+    { title: 'Tunes', blurb: 'Seven standards, from Autumn Leaves to Blues for Alice.', units: COURSE.filter((u) => u.id.indexOf('tune-') === 0).map((u) => u.id) },
+  ];
+  CHAPTERS.forEach((c, ci) => { c.n = ci + 1; c.list = c.units.map((id) => UNIT[id]); c.list.forEach((u) => { u.ch = c; }); });
+  const PATH = CHAPTERS.flatMap((c) => c.list);
+  const STEPS = PATH.flatMap((u, ui) => u.steps.map((st, si) => Object.assign(st, { unit: u, un: ui + 1, sn: si + 1 })));
+  const RAMP_INC = 6;
+  const rampSecs = () => (window.__ctRampSecs > 0 ? window.__ctRampSecs : 60); // tests shorten the minute with this
+  const clockRate = () => (window.__ctClock > 0 ? window.__ctClock : 1); // and speed up practice time with this
+
+  // Stars are tempo: a star for each target held for four bars (and, with the microphone on, 80% of the notes right).
+  const STAR_BPM = { half: [90, 130, 180], quarter: [80, 120, 160], eighth: [66, 96, 132], triplet: [60, 84, 112] };
+  const START_BPM = { half: 72, quarter: 64, eighth: 54, triplet: 50 }; // where the minute starts: the first star falls inside it
+  const ACC_NEED = 80;
+  const targets = (st) => STAR_BPM[st.set.subdiv] || STAR_BPM.eighth;
+  const stepBpm = (st) => START_BPM[st.set.subdiv] || 54;
+  const starsFor = (st, bpm) => targets(st).filter((t) => bpm >= t).length;
+  const rec = (id) => S.course.done[id] || null;
+  const starsOf = (id) => (rec(id) ? rec(id).stars : 0);
+  const unitStars = (u) => u.steps.reduce((a, x) => a + starsOf(x.id), 0);
+  const POINTS = { minute: 10, star: 20, quest: 10, testStep: 10 };
+  const LEVELS = [['Woodshed', 0], ['Rehearsal', 100], ['Jam session', 300], ['Sideman', 800], ['Bandleader', 2000], ['Headliner', 4000]];
+  const levelAt = (pts) => LEVELS.reduce((k, l, i) => (pts >= l[1] ? i : k), 0);
+
+  // The player's own calendar day, as YYYY-MM-DD. All the daily goal and streak logic reads the day from here;
+  // a test moves "today" with window.__ctToday = '2026-03-04'.
+  const dayKey = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  function today() {
+    const t = window.__ctToday;
+    return typeof t === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(t) ? t : dayKey(new Date());
+  }
+  const dayShift = (key, by) => { const p = key.split('-').map(Number); return dayKey(new Date(p[0], p[1] - 1, p[2] + by)); };
+  const daysSince = (ms) => { if (!ms) return null; const a = dayKey(new Date(ms)), b = today(); return Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5); };
+
+  // Course state, checked field by field. Progress saved before stars existed ({ n, bpm, at }) becomes stars from its best tempo,
+  // at least one, since the minute was played; its stars also count as points once.
+  function sanitizeCourse() {
+    const cz = S.course && typeof S.course === 'object' ? S.course : {};
+    const old = cz.v !== 2;
+    const C = {
+      v: 2, cur: typeof cz.cur === 'string' && STEPS.some((x) => x.id === cz.cur) ? cz.cur : null, done: {},
+      place: ['new', 'arps', 'tunes'].includes(cz.place) ? cz.place : null, skip: {},
+      pts: clamp(Math.round(+cz.pts) || 0, 0, 1e7), acc: clamp(+cz.acc || 0, 0, 60),
+      goal: [5, 10, 15].includes(+cz.goal) ? +cz.goal : 5, days: {}, streak: { n: 0, last: null }, warm: {},
+    };
+    if (cz.done && typeof cz.done === 'object') Object.keys(cz.done).slice(0, 600).forEach((id) => {
+      const d = cz.done[id];
+      if (!d || typeof d !== 'object') return;
+      const st = STEPS.find((x) => x.id === id);
+      const r = { n: clamp(Math.round(+d.n) || 0, 0, 9999), bpm: clamp(Math.round(+d.bpm) || 0, 0, 300), at: +d.at || 0, stars: clamp(Math.round(+d.stars) || 0, 0, 3) };
+      if (old) { r.n = Math.max(1, r.n); r.stars = Math.max(1, st ? starsFor(st, r.bpm) : 1); C.pts += r.stars * POINTS.star; }
+      if (d.mic) r.mic = true;
+      C.done[id] = r;
+    });
+    if (cz.skip && typeof cz.skip === 'object') Object.keys(cz.skip).forEach((u) => { if (UNIT[u] && cz.skip[u]) C.skip[u] = true; });
+    if (cz.days && typeof cz.days === 'object') Object.keys(cz.days).filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort().slice(-60)
+      .forEach((k) => { const s = +cz.days[k]; if (s > 0) C.days[k] = Math.min(s, 86400); });
+    const sk = cz.streak && typeof cz.streak === 'object' ? cz.streak : {};
+    if (typeof sk.last === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(sk.last)) C.streak = { n: clamp(Math.round(+sk.n) || 0, 0, 9999), last: sk.last };
+    if (cz.warm && typeof cz.warm === 'object') QUESTS.forEach((q) => { if (cz.warm[q.id]) C.warm[q.id] = true; });
+    S.course = C;
+  }
+
+  // CR is this run of the current step. phase: ramp (the minute), free (playing on), chase (again, faster),
+  // prove (I know this), test (a unit's test out), ending (waiting for the last check), done.
+  const CR = { phase: 'ramp', spent: 0, t0: null, bars: 0, hist: [], barT: 0, barBpm: 0, checks: [], verdicts: [], best: 0, held: 0, acc: null, pts0: 0, lv0: 0, stars0: 0, gained: 0, unit: null, from: 0, set: null, why: '' };
   const curStep = () => (S.course.cur ? STEPS.find((x) => x.id === S.course.cur) || null : null);
-  const stepBpm = (st) => ({ half: 72, quarter: 60 }[st.set.subdiv] || 50);
   const nextStep = (st) => STEPS[STEPS.indexOf(st) + 1] || null;
-  const firstOpen = () => STEPS.find((x) => !S.course.done[x.id]) || STEPS[0];
+  // Next up: the first step without progress, outside the units the placement skipped. Nothing is locked; this is only a highlight.
+  const nextUp = () => STEPS.find((x) => !rec(x.id) && !S.course.skip[x.unit.id]) || STEPS.find((x) => !rec(x.id)) || STEPS[0];
+  // A unit's test out plays its hardest step: the most notes to the beat, the later one on a tie.
+  const NPB = { half: 0.5, quarter: 1, eighth: 2, triplet: 3 };
+  const hardest = (u) => u.steps.reduce((a, x) => ((NPB[x.set.subdiv] || 2) >= (NPB[a.set.subdiv] || 2) ? x : a), u.steps[0]);
 
   // Set the page up for one step: its tune, its pattern, a slow tempo. The position and key stay yours.
-  function startStep(id, scroll) {
+  function startStep(id, opts) {
+    const o = opts || {};
     const st = STEPS.find((x) => x.id === id);
     if (!st) return;
+    hideResult();
+    CR.phase = 'done'; // so stopping does not reset a ramp that is about to be replaced
     stop();
     if (S.songId !== st.song) S.transpose = 0;
     S.songId = st.song; S.loop = null; S.trainer.on = false; S.style = 'auto'; S.exCurrent = null;
     Object.keys(PAT0).forEach((k) => { S[k] = st.set[k]; });
     if (st.scales) S.scalePicks[st.song] = Object.assign({}, st.scales);
     else if (st.song.indexOf('drill-') === 0) delete S.scalePicks[st.song];
-    S.tempo = stepBpm(st);
     S.course.cur = st.id;
-    CR.phase = 'ramp'; CR.spent = 0; CR.t0 = null; CR.bars = 0;
+    newRun(o.phase || 'ramp', o.from || 0);
+    CR.unit = o.unit || null;
+    S.tempo = runTempo(st);
     $('song').value = S.songId;
     refresh(true);
     showTempo();
     renderExercises();
+    UI.open = st.unit.id; UI.sel = st.id;
     renderCourse();
     relayout(); // sections may have appeared or gone
-    if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (o.scroll) window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+    if (o.play) play();
+  }
+  function newRun(phase, from) {
+    Object.assign(CR, { phase, base: phase, spent: 0, t0: null, bars: 0, hist: [], checks: [], verdicts: [], best: 0, held: 0, acc: null, from: from || 0, gained: 0 });
+    CR.pts0 = S.course.pts; CR.lv0 = levelAt(S.course.pts); CR.stars0 = S.course.cur ? starsOf(S.course.cur) : 0;
+    CR.best0 = S.course.cur && rec(S.course.cur) ? rec(S.course.cur).bpm : 0;
+  }
+  // The tempo a run starts at: the minute starts slow (a review starts nearer your best), the rest at their target.
+  function runTempo(st) {
+    const t = targets(st), s = starsOf(st.id);
+    if (CR.phase === 'prove' || CR.phase === 'test') return t[1];
+    if (CR.phase === 'chase') return t[Math.min(2, s)];
+    return Math.max(stepBpm(st), CR.from || 0);
   }
 
   /* ---------- pages: Practice is the whole tool, Course is the syllabus beside a cut-down tool ---------- */
@@ -1618,7 +1716,8 @@
     if (v === 'home') { if (P.playing) pause(); heroStart(); if (!quiet) window.scrollTo(0, 0); return; }
     heroStop();
     if (!S.helpSeen && (window.__ctNudge || !navigator.webdriver)) $('nudge').hidden = false;
-    courseStrip();
+    if (v !== 'practice' && QS.on) questClose(); // the warm-up happens on Practice
+    if (v === 'course') renderCourse(); else courseStrip();
     showPaper();
     if (M.an) relayout();
     if (!quiet) { saveState(); window.scrollTo(0, 0); }
@@ -1665,144 +1764,672 @@
     if (!reduceMotion) HERO.timer = setInterval(step, 400);
   }
 
-  // A bar is about to start at audio time `time`. The minute is counted in playing time, bar by bar.
+  // A bar is about to start at audio time `time`: the bar before it has been played. Tempo is counted bar by bar;
+  // four bars in a row at or above a tempo hold it. The minute is counted in playing time.
   function courseBar(time) {
-    if (CR.t0 == null) { CR.t0 = time; return; }
+    if (CR.t0 == null) { CR.t0 = time; CR.barT = time; CR.barBpm = S.tempo; CR.hist = []; return; }
     CR.bars++;
+    CR.hist.push({ from: CR.barT, to: time, bpm: Math.min(CR.barBpm, S.tempo) });
+    if (CR.hist.length > 4) CR.hist.shift();
+    CR.barT = time;
+    if (CR.hist.length === 4) CR.checks.push({ at: time, from: CR.hist[0].from, to: time, bpm: Math.min.apply(null, CR.hist.map((h) => h.bpm)) });
     if (CR.phase === 'ramp') {
-      if (CR.spent + (time - CR.t0) >= RAMP_SECS) { CR.phase = 'free'; courseDone(); }
+      if (CR.spent + (time - CR.t0) >= rampSecs()) { CR.phase = 'ending'; CR.checks.push({ at: time, end: 'ramp' }); }
       else if (CR.bars % 4 === 0) { S.tempo = Math.min(260, S.tempo + RAMP_INC); showTempo(); }
-    } else if (CR.bars % 4 === 0) {
-      const d = S.course.done[S.course.cur];
-      if (d && S.tempo > d.bpm) { d.bpm = S.tempo; saveState(); renderCourse(); } // a faster tempo held for four bars counts
+    } else if ((CR.phase === 'prove' || CR.phase === 'test') && CR.hist.length === 4) {
+      const kind = CR.phase;
+      CR.phase = 'ending'; CR.checks.push({ at: time, end: kind });
+    }
+    CR.barBpm = S.tempo;
+  }
+  // Under test mode each note's verdict comes in a moment after it was due; the run keeps them to judge its four-bar holds.
+  function courseVerdict(v) {
+    if (!S.course.cur) return;
+    CR.verdicts.push({ time: v.time, result: v.result });
+    if (CR.verdicts.length > 600) CR.verdicts.splice(0, 200);
+  }
+  const pct = (list) => (list.length ? Math.round((100 * list.reduce((a, v) => a + (v.result === 'ok' ? 1 : v.result === 'off' ? 0.5 : 0), 0)) / list.length) : 0);
+  const windowAcc = (from, to) => pct(CR.verdicts.filter((v) => v.time >= from - 0.03 && v.time < to - 0.03));
+  // Run from each animation frame: judge the holds once their notes have all been heard, and end the run when it is due.
+  function courseChecks(now) {
+    const lag = T.on ? 1.1 : 0;
+    while (CR.checks.length && now >= CR.checks[0].at + lag) {
+      const c = CR.checks.shift(), st = curStep();
+      if (!st) return;
+      if (c.end) { finishRun(c.end); return; }
+      const acc = T.on ? windowAcc(c.from, c.to) : null;
+      CR.held = Math.max(CR.held, c.bpm);
+      if (acc != null) CR.lastAcc = acc;
+      if (acc != null && acc < ACC_NEED) continue; // heard, and not right enough to count
+      if (c.bpm > CR.best) { CR.best = c.bpm; CR.bestAcc = acc; }
+      if (CR.phase === 'ending' || CR.phase === 'prove' || CR.phase === 'test') continue; // judged when the run ends
+      const got = award(st, c.bpm);
+      if (got && (CR.phase === 'free' || CR.phase === 'chase')) { CR.phase = 'ending'; finishRun('star'); return; }
+      if (got) courseStrip(); // inside the minute the star shows on the track; the result card celebrates it
     }
   }
-  function courseDone() {
-    const d = S.course.done[S.course.cur] || { n: 0, bpm: 0, at: 0 };
-    d.n++; d.bpm = Math.max(d.bpm, S.tempo); d.at = Date.now();
-    S.course.done[S.course.cur] = d;
+  // A tempo held: raise the best tempo and the stars it is worth. Returns the number of new stars.
+  function award(st, bpm, atLeast) {
+    const C = S.course;
+    const r = C.done[st.id] || (C.done[st.id] = { n: 0, bpm: 0, at: Date.now(), stars: 0 });
+    r.bpm = Math.max(r.bpm, bpm);
+    const was = r.stars;
+    r.stars = Math.max(r.stars, starsFor(st, bpm), atLeast || 0);
+    if (T.on && r.stars > was) r.mic = true;
+    const got = r.stars - was;
+    if (got > 0) { CR.gained += got; addPoints(got * POINTS.star); }
     saveState();
-    renderCourse();
+    return got;
   }
-  function courseStopped() {
-    CR.t0 = null; CR.spent = 0; CR.bars = 0;
+  function addPoints(n) {
+    const C = S.course, lv = levelAt(C.pts);
+    C.pts += n;
+    if (levelAt(C.pts) > lv && !CR.finishing && !(S.course.cur && (P.playing || !$('result').hidden))) celebrateLevel(); // a run's card shows it instead
+    paintGame();
+  }
+  // Playing time anywhere in the page fills today's ring and earns points by the minute.
+  let gameShown = -1;
+  function practiceTick(dt) {
+    const C = S.course, d = today(), add = dt * clockRate();
+    const before = C.days[d] || 0, goal = C.goal * 60;
+    C.days[d] = before + add;
+    C.acc += add;
+    while (C.acc >= 60) { C.acc -= 60; addPoints(POINTS.minute); saveState(); }
+    if (before < goal && C.days[d] >= goal) goalMet(d);
+    const q = Math.floor(C.days[d]);
+    if (q !== gameShown) { gameShown = q; paintGame(); }
+  }
+  function goalMet(d) {
+    const s = S.course.streak;
+    if (s.last === d) return;
+    s.n = s.last === dayShift(d, -1) ? s.n + 1 : 1;
+    s.last = d;
+    CR.goalJust = true;
+    saveState();
+  }
+  // A missed day resets the count quietly: it shows 0 until the goal is met again.
+  const streakNow = () => { const s = S.course.streak, d = today(); return s.last === d || s.last === dayShift(d, -1) ? s.n : 0; };
+  const minsToday = () => (S.course.days[today()] || 0) / 60;
+
+  // A run ends: the minute is up, I know this or a test out has played its four bars, or a new star came while playing on.
+  function finishRun(kind) {
     const st = curStep();
-    if (st && CR.phase === 'ramp' && S.tempo !== stepBpm(st)) { S.tempo = stepBpm(st); showTempo(); }
+    if (!st) return;
+    const C = S.course, t = targets(st), unit = CR.unit;
+    CR.phase = 'done'; CR.finishing = true;
+    const accAll = T.on ? pct(CR.verdicts) : null;
+    stop();
+    const R = { kind, st, before: CR.stars0, acc: accAll, self: !T.on, best: CR.best, held: CR.held };
+    if (kind === 'ramp') {
+      if (CR.best) award(st, CR.best);
+      const r = C.done[st.id] || (C.done[st.id] = { n: 0, bpm: 0, at: 0, stars: 0 });
+      r.n++; r.at = Date.now();
+    } else if (kind === 'prove' || kind === 'test') {
+      R.pass = CR.best >= t[1];
+      R.need = t[1];
+      if (R.pass && kind === 'prove') { award(st, CR.best, 2); const r = rec(st.id); r.n = Math.max(1, r.n); r.at = Date.now(); }
+      if (R.pass && kind === 'test') {
+        R.unit = unit;
+        award(st, CR.best, 2);
+        UNIT[unit].steps.forEach((x) => {
+          const r = C.done[x.id] || (C.done[x.id] = { n: 0, bpm: 0, at: 0, stars: 0 }); // marked, not played
+          if (r.stars < 1) { r.stars = 1; R.marked = (R.marked || 0) + 1; CR.gained++; addPoints(POINTS.testStep); }
+        });
+        C.skip[unit] = false; delete C.skip[unit];
+      }
+    } else if (kind === 'star') {
+      R.kind = 'star';
+    }
+    const r = rec(st.id);
+    R.stars = r ? r.stars : 0;
+    R.bpm = r ? r.bpm : 0;
+    R.gained = Math.max(0, R.stars - R.before);
+    R.best0 = CR.best0; R.newBest = CR.best0 > 0 && R.bpm > CR.best0;
+    R.pts = C.pts - CR.pts0;
+    R.lvUp = levelAt(C.pts) > CR.lv0 ? LEVELS[levelAt(C.pts)][0] : null;
+    R.goal = !!CR.goalJust; CR.goalJust = false;
+    saveState();
+    if (CR.set) { CR.set.log.push({ st, before: R.before, stars: R.stars, why: CR.set.items[CR.set.i].why }); }
+    renderCourse();
+    CR.finishing = false;
+    showResult(R);
+  }
+  function celebrateLevel() {
+    const lv = LEVELS[levelAt(S.course.pts)][0];
+    const t = $('toast');
+    t.textContent = 'New level: ' + lv;
+    t.hidden = false;
+    burst(true, $('stage-wrap').offsetParent ? $('stage-wrap') : null);
+    clearTimeout(celebrateLevel.timer);
+    celebrateLevel.timer = setTimeout(() => { t.hidden = true; }, 3200);
+  }
+
+  // The celebration: a short burst on the stage and one phrase from the app's own synth. Once, never looping.
+  function burst(big, host) {
+    chime(big);
+    const box = host || ($('result').hidden ? $('stage-wrap') : $('result'));
+    if (reduceMotion || !box || !box.offsetParent) return;
+    const b = el('div', 'burst' + (big ? ' big' : ''));
+    b.setAttribute('aria-hidden', 'true');
+    const n = big ? 16 : 10;
+    for (let i = 0; i < n; i++) {
+      const p = el('i');
+      const a = (i / n) * Math.PI * 2 + (i % 2) * 0.2, d = (big ? 120 : 80) + (i % 3) * 26;
+      p.style.setProperty('--x', Math.round(Math.cos(a) * d) + 'px');
+      p.style.setProperty('--y', Math.round(Math.sin(a) * d * 0.7) + 'px');
+      p.style.animationDelay = (i % 4) * 30 + 'ms';
+      b.append(p);
+    }
+    box.append(b);
+    setTimeout(() => b.remove(), 1100);
+  }
+  function chime(big) {
+    if (!A.ctx || !(S.vol.line > 0)) return; // the line's volume is the mute for the app's own sounds
+    const t = A.ctx.currentTime + 0.03;
+    (big ? [72, 76, 79, 84] : [76, 79, 84]).forEach((p, i) => A.pluck(t + i * 0.085, p, 0.35));
+  }
+
+  function courseStopped() {
+    CR.t0 = null; CR.spent = 0; CR.bars = 0; CR.hist = []; CR.checks = [];
+    const st = curStep();
+    if (st && CR.phase === 'ending') CR.phase = CR.base;
+    if (st && ['ramp', 'prove', 'test', 'chase'].includes(CR.phase) && S.tempo !== runTempo(st)) { S.tempo = runTempo(st); showTempo(); }
   }
   const mmss = (secs) => Math.floor(secs / 60) + ':' + String(Math.floor(secs % 60)).padStart(2, '0');
   function courseStatus() {
     const st = curStep();
     if (!st) return '';
-    if (CR.phase === 'free') return 'Minute done at ' + ((S.course.done[st.id] || {}).bpm || S.tempo) + ' bpm. Stay here, change the speed, or go on.';
-    const spent = CR.spent + (P.playing && CR.t0 != null ? Math.max(0, A.ctx.currentTime - CR.t0) : 0);
-    const left = mmss(Math.max(0, RAMP_SECS - spent) + 0.99);
-    if (P.playing) return left + ' left, ' + RAMP_INC + ' bpm faster every 4 bars';
-    if (spent > 0) return 'Paused with ' + left + ' to go.';
-    return 'Press Play: one minute from ' + stepBpm(st) + ' bpm, a little faster every 4 bars.';
+    const t = targets(st), mic = T.on ? ' with ' + ACC_NEED + '% of the notes right' : '';
+    const holdN = CR.hist.length;
+    switch (CR.phase) {
+      case 'prove': return P.playing ? 'Holding ' + t[1] + ' bpm: bar ' + Math.min(4, holdN + 1) + ' of 4' : 'I know this: play 4 bars at ' + t[1] + ' bpm' + mic + '. Pass and the step is done with two stars.';
+      case 'test': return P.playing ? 'Test out at ' + t[1] + ' bpm: bar ' + Math.min(4, holdN + 1) + ' of 4' : 'Test out: 4 bars of the hardest step at ' + t[1] + ' bpm' + mic + '.';
+      case 'chase': return 'Hold ' + t[Math.min(2, starsOf(st.id))] + ' bpm for 4 bars' + mic + ' for the next star.';
+      case 'free': return starsOf(st.id) >= 3 ? 'Playing on. All three stars are yours.' : 'Playing on. Hold ' + t[starsOf(st.id)] + ' bpm for 4 bars for the next star.';
+      case 'ending': return 'Done. One moment.';
+      case 'done': return CR.set ? 'Done. The next step starts in a moment.' : 'Press Play to keep going at this tempo, or pick the next step.';
+      default: {
+        const spent = CR.spent + (P.playing && CR.t0 != null ? Math.max(0, A.ctx.currentTime - CR.t0) : 0);
+        const left = mmss(Math.max(0, rampSecs() - spent) + 0.99);
+        if (P.playing) return left + ' left, ' + RAMP_INC + ' bpm faster every 4 bars';
+        if (spent > 0) return 'Paused with ' + left + ' to go.';
+        return 'Press Play: one minute from ' + runTempo(st) + ' bpm, ' + RAMP_INC + ' bpm faster every 4 bars.';
+      }
+    }
   }
   function courseClock(now) {
+    courseChecks(now);
     const q = Math.floor(now * 4);
     if (q === CR.shown) return;
     CR.shown = q;
-    $('cs-status').textContent = courseStatus();
+    if (S.course.cur) { $('cs-status').textContent = courseStatus(); paintTrack(); }
   }
 
-  // The strip above the transport and the section header: cheap, runs with every control change.
+  /* ---------- the course's pieces of page: header, path, lesson card, result card ---------- */
+
+  const STAR_D = 'M12 2.4l2.85 6.05 6.65.78-4.92 4.55 1.3 6.57L12 17.07l-5.88 3.28 1.3-6.57L2.5 9.23l6.65-.78z';
+  function star(on, cls) {
+    const s = sv('svg', { viewBox: '0 0 24 24', class: 'star' + (on ? ' on' : '') + (cls ? ' ' + cls : ''), 'aria-hidden': 'true', focusable: 'false' });
+    sv('path', { d: STAR_D }, s);
+    return s;
+  }
+  function starRow(n, cls) { const w = el('span', 'stars'); for (let i = 0; i < 3; i++) w.append(star(i < n, cls)); return w; }
+  const starWord = (n) => ['No stars', 'One star', 'Two stars', 'Three stars'][n];
+
+  // The header: level, points, today's ring, the streak and the way into today's set.
+  function paintGame() {
+    const C = S.course, lv = levelAt(C.pts), nx = LEVELS[lv + 1];
+    $('g-lv').textContent = LEVELS[lv][0];
+    $('g-pts').textContent = C.pts + ' points';
+    $('g-next').textContent = nx ? (nx[1] - C.pts) + ' to ' + nx[0] : 'Top level';
+    $('g-bar').style.width = (nx ? (100 * (C.pts - LEVELS[lv][1])) / (nx[1] - LEVELS[lv][1]) : 100) + '%';
+    const m = minsToday(), f = Math.min(1, m / C.goal);
+    $('g-ring-fill').style.strokeDashoffset = String(100 - 100 * f);
+    $('g-ring').classList.toggle('met', f >= 1);
+    $('g-min').textContent = Math.floor(m) + ' of ' + C.goal;
+    const n = streakNow();
+    $('g-streak').textContent = n ? n + (n === 1 ? ' day' : ' days') + ' in a row' : 'No streak yet';
+    $('g-ring').setAttribute('aria-label', 'Today: ' + Math.floor(m) + ' of ' + C.goal + ' minutes. Daily goal, change it');
+    document.querySelectorAll('[data-goal] button').forEach((b) => b.setAttribute('aria-checked', String(+b.dataset.val === C.goal)));
+    $('set-go').textContent = CR.set ? 'Today\'s set, ' + (CR.set.i + 1) + ' of ' + CR.set.items.length : 'Play today\'s set';
+  }
+
+  const UI = { open: null, sel: null, chaps: {} };
+  const needPlacement = () => !S.course.place && !Object.keys(S.course.done).length;
+  const warmDone = () => QUESTS.filter((q) => S.course.warm[q.id]).length;
+
+  // The path: a warm-up station, then four chapters of stations. Rebuilt when progress changes, not on every control.
+  function renderCourse() {
+    paintGame();
+    const doors = needPlacement();
+    $('doors').hidden = !doors;
+    const host = $('path');
+    host.hidden = doors;
+    $('course-reset').parentNode.hidden = doors;
+    courseStrip();
+    if (doors) return;
+    const C = S.course, nu = nextUp(), cur = curStep();
+    if (UI.open == null && !cur) UI.open = nu.unit.id;
+    host.textContent = '';
+    // warm-up station
+    const w = warmDone();
+    const ws = el('button', 'station warm' + (w === QUESTS.length ? ' full' : ''));
+    ws.type = 'button'; ws.dataset.act = 'warm';
+    const wm = el('span', 'mark'); wm.style.setProperty('--f', String(w / QUESTS.length));
+    ws.append(wm, el('span', 'st-t', 'Warm-up: find your way around'), el('span', 'st-m', w === QUESTS.length ? 'Done' : w + ' of ' + QUESTS.length + ' quests'));
+    host.append(ws);
+    CHAPTERS.forEach((ch) => {
+      const got = ch.list.reduce((a, u) => a + unitStars(u), 0), max = ch.list.reduce((a, u) => a + 3 * u.steps.length, 0);
+      const skipped = ch.list.every((u) => C.skip[u.id]) && !got;
+      const has = ch.list.includes(nu.unit) || (cur && ch.list.includes(cur.unit)) || ch.list.some((u) => u.id === UI.open);
+      const open = UI.chaps[ch.n] != null ? UI.chaps[ch.n] : has;
+      const sec = el('section', 'chap' + (open ? ' open' : '') + (skipped ? ' skipped' : ''));
+      const hd = el('button', 'chap-h');
+      hd.type = 'button'; hd.dataset.act = 'chap'; hd.dataset.n = ch.n; hd.setAttribute('aria-expanded', String(open));
+      hd.append(el('span', 'chap-n', String(ch.n)), el('span', 'chap-t', ch.title), el('span', 'chap-m', skipped ? 'Skipped' : got + ' of ' + max + ' stars'), el('span', 'caret'));
+      sec.append(hd);
+      if (open) {
+        sec.append(el('p', 'chap-b', ch.blurb));
+        const ol = el('ol', 'stations');
+        ch.list.forEach((u) => ol.append(stationEl(u, nu, cur)));
+        sec.append(ol);
+      }
+      host.append(sec);
+    });
+  }
+  function stationEl(u, nu, cur) {
+    const C = S.course, got = unitStars(u), max = 3 * u.steps.length;
+    const isNext = nu.unit === u, open = UI.open === u.id, skipped = C.skip[u.id] && !got;
+    const li = el('li', 'stn' + (isNext ? ' next' : '') + (open ? ' open' : '') + (skipped ? ' skipped' : '') + (u.steps.every((x) => starsOf(x.id)) ? ' full' : ''));
+    const b = el('button', 'station');
+    b.type = 'button'; b.dataset.act = 'unit'; b.dataset.unit = u.id; b.setAttribute('aria-expanded', String(open));
+    const mk = el('span', 'mark'); mk.style.setProperty('--f', String(got / max));
+    const tag = isNext ? el('span', 'tag', 'Next up') : skipped ? el('span', 'tag quiet', 'Skipped') : null;
+    const t = el('span', 'st-t', u.title);
+    if (tag) t.append(tag);
+    const meta = el('span', 'st-m');
+    meta.append(star(got > 0, 'tiny'), document.createTextNode(got + ' / ' + max));
+    b.append(mk, t, meta);
+    b.setAttribute('aria-label', u.title + ', ' + got + ' of ' + max + ' stars' + (isNext ? ', next up' : '') + (skipped ? ', skipped' : ''));
+    li.append(b);
+    if (open) li.append(unitEl(u, nu, cur));
+    return li;
+  }
+  // An open unit: its steps as a strip of nodes, the selected step, and the unit's test out.
+  function unitEl(u, nu, cur) {
+    const box = el('div', 'unit-open');
+    const sel = u.steps.find((x) => x.id === UI.sel) || (cur && cur.unit === u ? cur : null) || u.steps.find((x) => !rec(x.id)) || u.steps[0];
+    UI.sel = sel.id;
+    const strip = el('div', 'nodes');
+    strip.setAttribute('role', 'group'); strip.setAttribute('aria-label', 'Steps in ' + u.title);
+    u.steps.forEach((x, i) => {
+      const n = el('button', 'node' + (rec(x.id) ? ' done' : '') + (x === nu ? ' next' : '') + (x === sel ? ' sel' : '') + (cur === x ? ' cur' : ''));
+      n.type = 'button'; n.dataset.act = 'step'; n.dataset.step = x.id;
+      n.setAttribute('aria-pressed', String(x === sel));
+      n.setAttribute('aria-label', 'Step ' + (i + 1) + ', ' + x.title + ', ' + starWord(starsOf(x.id)).toLowerCase());
+      n.title = x.title;
+      n.append(el('span', 'node-n', String(i + 1)), starRow(starsOf(x.id), 'pip'));
+      strip.append(n);
+    });
+    box.append(strip);
+    // the selected step
+    const d = el('div', 'detail');
+    const t = targets(sel), s = starsOf(sel.id), r = rec(sel.id);
+    const head = el('div', 'd-head');
+    head.append(el('strong', 'd-t', sel.title), el('span', 'meta', 'Step ' + sel.sn + ' of ' + u.steps.length));
+    d.append(head, el('p', 'd-tip', sel.tip));
+    const tg = el('ul', 'targets');
+    tg.setAttribute('aria-label', 'Tempo for each star');
+    t.forEach((bpm, i) => {
+      const li = el('li', i < s ? 'got' : '');
+      li.append(starRow(i + 1, 'tgt'), el('span', 'bpm-n', String(bpm)));
+      li.setAttribute('aria-label', starWord(i + 1) + ': ' + bpm + ' bpm' + (i < s ? ', earned' : ''));
+      tg.append(li);
+    });
+    tg.append(el('li', 'unit-l', 'bpm'));
+    d.append(tg);
+    if (r && r.bpm) d.append(el('p', 'meta d-best', 'Best ' + r.bpm + ' bpm held for 4 bars' + (r.n ? ', played ' + r.n + (r.n === 1 ? ' time' : ' times') : '')));
+    const btns = el('div', 'd-btns');
+    const go = el('button', 'btn', 'Start'); go.type = 'button'; go.dataset.act = 'start'; go.dataset.step = sel.id;
+    const pr = el('button', 'btn ghost', 'I know this'); pr.type = 'button'; pr.dataset.act = 'prove'; pr.dataset.step = sel.id;
+    pr.title = 'Play 4 bars at ' + t[1] + ' bpm. Pass and the step is done with two stars.';
+    btns.append(go, pr);
+    if (s >= 2) pr.hidden = true;
+    d.append(btns);
+    box.append(d);
+    // the unit's checkpoint
+    const h = hardest(u);
+    if (u.steps.some((x) => !starsOf(x.id))) {
+      const to = el('div', 'testout');
+      const tb = el('button', 'btn ghost small', 'Test out'); tb.type = 'button'; tb.dataset.act = 'test'; tb.dataset.unit = u.id;
+      to.append(tb, el('span', 'meta', 'Hold ' + targets(h)[1] + ' bpm for 4 bars on the hardest step, "' + h.title + '", and every step here gets a star.'));
+      box.append(to);
+    }
+    return box;
+  }
+
+  // The lesson card above the stage and the tempo track in it. Cheap: runs with every control change.
   function courseStrip() {
     const st = curStep();
-    const doneN = STEPS.filter((x) => S.course.done[x.id]).length;
+    if (!st && CR.set) endSet(true);
+    if (!st && !$('result').hidden && !CR.setEnd) hideResult();
     $('course-strip').hidden = !st;
-    document.body.classList.toggle('in-step', !!st);
+    document.body.classList.toggle('in-step', !!st || !!CR.setEnd);
     document.body.classList.toggle('no-chart', !!st && ['drill-maj', 'drill-min', 'drill-dom', 'drill-hdim'].includes(st.song)); // one chord needs no chart
     showPaper();
-    $('course-cur').textContent = st ? 'Now: ' + st.unit.title + ', ' + st.title : '';
-    $('course-cur').hidden = !st;
-    $('course-meta').textContent = doneN + ' of ' + STEPS.length + ' steps done';
-    $('course-bar').style.width = (100 * doneN / STEPS.length) + '%';
-    $('course-go').hidden = !!st;
-    $('course-go').textContent = doneN ? 'Continue: ' + firstOpen().unit.title + ', ' + firstOpen().title : 'Start the course';
     $('cs-expand').textContent = S.view === 'course' ? 'Open in the full tool' : 'Back to the course page';
-    document.querySelectorAll('#course-list .cs-row.cur').forEach((r) => r.classList.remove('cur'));
+    document.querySelectorAll('#path .node.cur').forEach((r) => r.classList.remove('cur'));
     if (!st) return;
-    const row = document.querySelector('#course-list .cs-row[data-step="' + st.id + '"]');
-    if (row) row.classList.add('cur');
-    $('cs-unit').textContent = 'Step ' + st.un + '.' + (st.unit.steps.indexOf(st) + 1) + ', ' + st.unit.title;
+    const node = document.querySelector('#path .node[data-step="' + st.id + '"]');
+    if (node) node.classList.add('cur');
+    const set = CR.set;
+    $('cs-unit').textContent = set ? 'Today\'s set, ' + (set.i + 1) + ' of ' + set.items.length + '. ' + set.items[set.i].why
+      : st.unit.title + ', step ' + st.sn + ' of ' + st.unit.steps.length;
     $('cs-title').textContent = st.title;
     $('cs-tip').textContent = st.tip;
     $('cs-status').textContent = courseStatus();
-    const free = CR.phase === 'free';
-    $('cs-slower').hidden = $('cs-faster').hidden = $('cs-again').hidden = !free;
-    $('cs-next').classList.toggle('ghost', !free);
-    $('cs-next').textContent = nextStep(st) ? (free ? 'Next step' : 'Skip') : 'Course finished';
-    $('cs-next').disabled = !nextStep(st);
+    $('cs-prove').hidden = !!set || starsOf(st.id) >= 2 || CR.phase === 'prove' || CR.phase === 'test';
+    $('cs-next').hidden = !!set || !rec(st.id) || !nextStep(st);
+    $('cs-setstop').hidden = !set;
+    paintTrack();
+  }
+  // The tempo track: the three star targets on a line from the starting tempo, the best tempo held, and the tempo now.
+  function paintTrack() {
+    const st = curStep();
+    if (!st) return;
+    const t = targets(st), lo = Math.min(stepBpm(st), S.tempo) - 4, hi = Math.max(t[2], S.tempo) + 6;
+    const x = (b) => clamp(((b - lo) / (hi - lo)) * 100, 0, 100) + '%';
+    const tr = $('cs-track');
+    if (tr.dataset.step !== st.id) {
+      tr.dataset.step = st.id;
+      delete tr.dataset.s;
+      tr.textContent = '';
+      tr.append(el('i', 'tr-best'), el('i', 'tr-now'));
+      t.forEach((b, i) => { const m = el('span', 'tr-m'); m.append(starRow(i + 1, 'tgt'), el('b', null, String(b))); tr.append(m); });
+    }
+    const r = rec(st.id), s = r ? r.stars : 0, best = Math.max(r ? r.bpm : 0, CR.best || 0);
+    tr.querySelector('.tr-best').style.width = best ? x(best) : '0%';
+    tr.querySelector('.tr-now').style.left = x(S.tempo);
+    const was = tr.dataset.s != null ? +tr.dataset.s : s;
+    tr.querySelectorAll('.tr-m').forEach((m, i) => {
+      m.style.left = x(t[i]); m.classList.toggle('got', i < s);
+      if (i >= was && i < s && !reduceMotion) { m.classList.remove('popin'); void m.offsetWidth; m.classList.add('popin'); } // a star earned inside the minute
+    });
+    tr.dataset.s = s;
+    tr.setAttribute('aria-label', 'Tempo ' + S.tempo + ' bpm. Stars at ' + t.join(', ') + ' bpm. ' + starWord(s) + ' so far.');
   }
 
-  // The syllabus. Rebuilt only when a step is entered or finished.
-  function renderCourse() {
-    const host = $('course-list');
-    const openNow = new Set(Array.from(host.querySelectorAll('details[open]')).map((d) => d.dataset.unit));
-    const st = curStep();
-    host.textContent = '';
-    COURSE.forEach((u, ui) => {
-      const box = el('details', 'unit');
-      box.dataset.unit = u.id;
-      const n = u.steps.filter((x) => S.course.done[x.id]).length;
-      box.open = openNow.has(u.id) || (st && st.unit === u) || (!st && !openNow.size && firstOpen().unit === u);
-      const sum = el('summary');
-      sum.append(el('span', 'u-n', String(ui + 1)), el('span', 'u-t', u.title), el('span', 'u-m' + (n === u.steps.length ? ' all' : ''), n + ' / ' + u.steps.length));
-      const list = el('div', 'u-steps');
-      u.steps.forEach((x) => {
-        const d = S.course.done[x.id];
-        const row = el('button', 'cs-row' + (d ? ' done' : ''));
-        row.type = 'button'; row.dataset.step = x.id;
-        row.append(el('span', 'ck'), el('span', 'cs-t', x.title), el('span', 'cs-b', d ? d.bpm + ' bpm' : ''));
-        row.setAttribute('aria-label', x.title + (d ? ', done, best ' + d.bpm + ' bpm' : ', not done yet'));
-        list.append(row);
-      });
-      box.append(sum, list);
-      host.append(box);
+  // The result card: on the stage, after every run.
+  let resultTimer = 0;
+  function hideResult() {
+    clearInterval(resultTimer); resultTimer = 0;
+    $('result').hidden = true;
+    document.body.classList.remove('result-on', 'set-end');
+    CR.setEnd = false;
+  }
+  function showResult(R) {
+    const st = R.st, t = targets(st), set = CR.set;
+    const box = $('result');
+    box.classList.toggle('fail', R.pass === false);
+    const rs = $('r-stars');
+    rs.textContent = '';
+    for (let i = 0; i < 3; i++) {
+      const s = star(i < R.stars, i >= R.before && i < R.stars ? 'new' : '');
+      s.style.setProperty('--d', (i - R.before) * 140 + 'ms');
+      rs.append(s);
+    }
+    rs.setAttribute('aria-label', starWord(R.stars) + ' of three');
+    rs.hidden = R.kind === 'test' && R.pass;
+    let head, facts = [];
+    const how = R.self ? 'Self-checked' : 'Accuracy ' + R.acc + '%';
+    if (R.kind === 'prove' || R.kind === 'test') {
+      if (R.pass) {
+        head = R.kind === 'test' ? UNIT[R.unit].title + ': tested out' : 'Passed. Two stars.';
+        facts.push('Held ' + R.best + ' bpm for 4 bars.', R.self ? 'Self-checked.' : 'Accuracy ' + R.acc + '%.');
+        if (R.kind === 'test') facts.push((R.marked || 0) + (R.marked === 1 ? ' step' : ' steps') + ' marked done with a star.');
+      } else {
+        head = 'Not yet';
+        if (!R.self && R.held >= R.need) facts.push((CR.lastAcc != null ? CR.lastAcc : R.acc) + '% of the notes were right over the 4 bars; a pass needs ' + ACC_NEED + '%.');
+        else facts.push('Held ' + (R.held || S.tempo) + ' bpm; a pass needs ' + R.need + ' bpm for 4 bars.');
+      }
+    } else {
+      head = R.gained && R.stars === 3 ? 'Three stars' : R.gained ? (R.gained === 1 ? 'A new star' : R.gained + ' new stars') : R.newBest ? 'New best: ' + R.bpm + ' bpm' : R.kind === 'ramp' ? 'Minute done' : starWord(R.stars);
+      if (R.newBest && !R.gained) facts.push('Held 4 bars at ' + R.bpm + ' bpm, up from ' + R.best0 + '.');
+      else if (R.best) facts.push('Best ' + R.best + ' bpm held for 4 bars.');
+      else if (!R.self) facts.push('No four bars reached ' + ACC_NEED + '% of the notes right, so no tempo counted this time.');
+      facts.push(how + '.');
+      if (R.stars < 3) facts.push('Next star at ' + t[R.stars] + ' bpm.');
+    }
+    $('r-head').textContent = head;
+    $('r-facts').textContent = facts.join(' ');
+    $('r-pts').textContent = R.pts > 0 ? '+' + R.pts + ' points' : '';
+    $('r-level').hidden = !R.lvUp && !R.goal;
+    $('r-level').textContent = [R.lvUp ? 'New level: ' + R.lvUp + '.' : '', R.goal ? 'Daily goal met. ' + streakNow() + (streakNow() === 1 ? ' day' : ' days') + ' in a row.' : ''].filter(Boolean).join(' ');
+    $('r-list').hidden = true;
+    // buttons
+    const nx = nextStep(st);
+    const btn = (id, text, show) => { $(id).textContent = text; $(id).hidden = !show; };
+    if (set) {
+      const last = set.i + 1 >= set.items.length;
+      btn('r-next', last ? 'Finish the set' : 'Next', true);
+      btn('r-again', '', false);
+      btn('r-alt', 'Stop the set', true);
+    } else if (R.pass === false) {
+      btn('r-next', 'Try again', true);
+      btn('r-again', R.kind === 'test' ? 'Start the unit' : 'Learn it with the minute', true);
+      btn('r-alt', '', false);
+    } else {
+      const go = R.kind === 'test' ? (PATH[PATH.indexOf(UNIT[R.unit]) + 1] || null) : null;
+      btn('r-next', go ? 'Next unit' : nx ? 'Next' : 'Back to the path', true);
+      btn('r-again', R.stars < 3 ? 'Again, faster (' + t[R.stars] + ' bpm)' : '', R.stars < 3 && R.kind !== 'test');
+      btn('r-alt', 'Keep playing', R.kind !== 'test');
+    }
+    box.dataset.kind = R.kind; box.dataset.pass = R.pass === false ? 'no' : 'yes';
+    R.next = R.kind === 'test' && R.pass ? (PATH[PATH.indexOf(UNIT[R.unit]) + 1] || UNIT[R.unit]).steps[0] : nx;
+    showResult.R = R;
+    box.hidden = false;
+    document.body.classList.add('result-on');
+    $('r-count').hidden = !set;
+    if (R.gained || R.lvUp || (R.kind === 'test' && R.pass)) burst(!!R.lvUp || R.kind === 'test');
+    if (set) countdown(5);
+    else $('r-next').focus({ preventScroll: true });
+    // the card's Next must be on screen: on a short screen bring it into view
+    const nb = $('r-next').getBoundingClientRect(), bottom = window.innerHeight - $('transport').offsetHeight;
+    if (nb.top < $('appbar').offsetHeight || nb.bottom > bottom) window.scrollBy(0, nb.bottom > bottom ? nb.bottom - bottom + 12 : nb.top - $('appbar').offsetHeight - 12);
+  }
+  function countdown(secs) {
+    clearInterval(resultTimer);
+    const end = Date.now() + secs * 1000, bar = $('r-count').querySelector('i');
+    const last = CR.set.i + 1 >= CR.set.items.length;
+    const tick = () => {
+      const left = Math.max(0, end - Date.now());
+      $('r-count-t').textContent = (last ? 'Set summary in ' : 'Next step in ') + Math.ceil(left / 1000);
+      bar.style.width = (100 * left) / (secs * 1000) + '%';
+      if (left <= 0) { clearInterval(resultTimer); resultTimer = 0; setNext(); }
+    };
+    tick();
+    resultTimer = setInterval(tick, 200);
+  }
+  function resultAct(which) {
+    const R = showResult.R;
+    if (!R) return;
+    clearInterval(resultTimer); resultTimer = 0;
+    if (CR.set) { if (which === 'next') setNext(); else if (which === 'alt') endSet(false); return; }
+    if (which === 'next') {
+      if (R.pass === false) startStep(R.st.id, { phase: R.kind, unit: R.unit || CR.unit, play: true });
+      else if (R.next) startStep(R.next.id, { play: true });
+      else { hideResult(); UI.open = R.st.unit.id; renderCourse(); }
+    } else if (which === 'again') {
+      if (R.pass === false && R.kind === 'test') startStep(UNIT[CR.unit || R.unit].steps[0].id, { play: true });
+      else if (R.pass === false) startStep(R.st.id, { play: true });
+      else startStep(R.st.id, { phase: 'chase', play: true });
+    } else if (which === 'alt') {
+      hideResult(); newRun('free'); play();
+    }
+  }
+
+  /* ---------- today's set: a short session that plays through without menus ---------- */
+
+  // One new step, two reviews and one step on a tune for every 5 minutes of the daily goal.
+  function buildSet() {
+    const k = S.course.goal / 5, used = new Set(), items = [];
+    const open = STEPS.filter((x) => !rec(x.id) && !S.course.skip[x.unit.id]);
+    const news = [];
+    for (const x of open) { if (news.length >= 3 * k) break; if (x.unit.ch.n !== 4 || news.length < k) news.push(x); }
+    const take = (list, n, why) => { const out = []; for (const x of list) { if (out.length >= n) break; if (!used.has(x)) { used.add(x); out.push({ id: x.id, st: x, why: why(x) }); } } return out; };
+    const fresh = take(news, k, (x) => 'New: next on your path, ' + x.unit.title + '.');
+    const ago = (x) => { const d = daysSince(rec(x.id).at); return d == null ? '' : d <= 0 ? ', played today' : d === 1 ? ', played yesterday' : ', played ' + d + ' days ago'; };
+    const done = STEPS.filter((x) => rec(x.id) && starsOf(x.id) < 3 && x.unit.ch.n !== 4)
+      .sort((a, b) => starsOf(a.id) - starsOf(b.id) || (rec(a.id).at || 0) - (rec(b.id).at || 0));
+    let reviews = take(done, 2 * k, (x) => 'Review: ' + starWord(starsOf(x.id)).toLowerCase() + ago(x) + '.');
+    if (reviews.length < 2 * k) reviews = reviews.concat(take(news.concat(open), 2 * k - reviews.length, (x) => 'New: after that on your path.'));
+    const tunes = STEPS.filter((x) => x.unit.ch.n === 4);
+    const tuneOpen = tunes.filter((x) => !rec(x.id));
+    const tuneRev = tunes.filter((x) => rec(x.id) && starsOf(x.id) < 3).sort((a, b) => starsOf(a.id) - starsOf(b.id) || (rec(a.id).at || 0) - (rec(b.id).at || 0));
+    let tn = take(tuneOpen, k, (x) => 'Tune: the next step on ' + x.unit.title + '.');
+    if (tn.length < k) tn = tn.concat(take(tuneRev, k - tn.length, (x) => 'Tune: review, ' + starWord(starsOf(x.id)).toLowerCase() + ' on ' + x.unit.title + '.'));
+    for (let i = 0; i < k; i++) [reviews[2 * i], fresh[i], reviews[2 * i + 1], tn[i]].forEach((it) => { if (it) items.push(it); });
+    // a review starts just under your best tempo, so its minute climbs past it: still one minute, still speeding up
+    items.forEach((it) => { const r = rec(it.id); it.from = r && r.bpm ? Math.max(stepBpm(it.st), r.bpm - 6) : 0; });
+    return items;
+  }
+  window.__ctSetPlan = () => buildSet().map((it) => it.id + (it.from ? ' from ' + it.from + ' bpm' : '') + ': ' + it.why); // for tests: what a set would pick now
+  function startSet() {
+    const items = buildSet();
+    if (!items.length) return;
+    CR.set = { items, i: 0, log: [], pts0: S.course.pts, secs0: S.course.days[today()] || 0 };
+    if (S.view !== 'course') { location.hash = '#/course'; setView('course'); }
+    runSet();
+  }
+  function runSet() {
+    const it = CR.set.items[CR.set.i];
+    startStep(it.id, { from: it.from, play: true });
+  }
+  function setNext() {
+    const s = CR.set;
+    if (!s) return;
+    if (s.i + 1 >= s.items.length) { setSummary(); return; }
+    s.i++;
+    runSet();
+  }
+  function endSet(quiet) {
+    CR.set = null;
+    if (!quiet) { hideResult(); renderCourse(); }
+    paintGame();
+  }
+  // The end of the set: what was played, why it was picked, and what it earned.
+  function setSummary() {
+    const s = CR.set;
+    CR.set = null;
+    S.course.cur = null; stop();
+    const gained = s.log.reduce((a, x) => a + Math.max(0, x.stars - x.before), 0);
+    const mins = ((S.course.days[today()] || 0) - s.secs0) / 60;
+    CR.setEnd = true;
+    document.body.classList.add('set-end');
+    const box = $('result');
+    box.dataset.kind = 'set'; box.dataset.pass = 'yes'; box.classList.remove('fail');
+    $('r-stars').hidden = true;
+    $('r-head').textContent = 'Today\'s set is done';
+    $('r-facts').textContent = s.log.length + (s.log.length === 1 ? ' step, ' : ' steps, ') + Math.max(1, Math.round(mins)) + ' min, ' + (gained ? gained + (gained === 1 ? ' new star.' : ' new stars.') : 'no new stars this time.');
+    $('r-pts').textContent = S.course.pts > s.pts0 ? '+' + (S.course.pts - s.pts0) + ' points' : '';
+    const m = minsToday();
+    $('r-level').hidden = false;
+    $('r-level').textContent = m >= S.course.goal ? 'Daily goal met. ' + streakNow() + (streakNow() === 1 ? ' day' : ' days') + ' in a row.' : Math.ceil(S.course.goal - m) + ' min to today\'s goal.';
+    const ul = $('r-list');
+    ul.textContent = ''; ul.hidden = false;
+    s.log.forEach((x) => {
+      const li = el('li');
+      li.append(starRow(x.stars, 'pip'), el('span', 'rl-t', x.st.title + ', ' + x.st.unit.title), el('span', 'rl-w', x.why));
+      ul.append(li);
     });
-    courseStrip();
+    $('r-next').textContent = 'Back to the path'; $('r-next').hidden = false;
+    $('r-again').hidden = true; $('r-alt').hidden = true; $('r-count').hidden = true;
+    showResult.R = { kind: 'set' };
+    box.hidden = false;
+    document.body.classList.add('result-on');
+    renderCourse();
+    document.body.classList.add('in-step');
+    if (gained) burst(true);
+    $('r-next').focus({ preventScroll: true });
+  }
+
+  /* ---------- placement ---------- */
+
+  function place(kind) {
+    const C = S.course;
+    C.place = kind;
+    const upto = kind === 'arps' ? 1 : kind === 'tunes' ? 3 : 0;
+    CHAPTERS.slice(0, upto).forEach((c) => c.list.forEach((u) => { C.skip[u.id] = true; }));
+    UI.open = nextUp().unit.id; UI.sel = null; UI.chaps = {};
+    saveState();
+    renderCourse();
+    const n = document.querySelector('#path .stn.next .station');
+    if (n) n.focus({ preventScroll: true });
   }
 
   function wireCourse() {
-    $('course-list').addEventListener('click', (e) => { const r = e.target.closest('.cs-row'); if (r) startStep(r.dataset.step, true); });
-    $('course-go').addEventListener('click', () => startStep(firstOpen().id, true));
-    $('cs-next').addEventListener('click', () => { const n = curStep() && nextStep(curStep()); if (n) startStep(n.id, false); });
-    $('cs-again').addEventListener('click', () => { if (curStep()) startStep(S.course.cur, false); });
-    $('cs-leave').addEventListener('click', () => { S.course.cur = null; stop(); saveState(); renderCourse(); relayout(); });
-    const nudge = (by) => { S.tempo = clamp(S.tempo + by, 40, 260); showTempo(); saveState(); };
-    $('cs-slower').addEventListener('click', () => nudge(-RAMP_INC));
-    $('cs-faster').addEventListener('click', () => nudge(RAMP_INC));
+    $('path').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-act]');
+      if (!b) return;
+      const act = b.dataset.act;
+      if (act === 'warm') { questOpen(); return; }
+      if (act === 'chap') { const n = +b.dataset.n; UI.chaps[n] = b.getAttribute('aria-expanded') !== 'true'; renderCourse(); return; }
+      if (act === 'unit') { UI.open = UI.open === b.dataset.unit ? '' : b.dataset.unit; UI.sel = null; renderCourse(); refocus('[data-unit="' + b.dataset.unit + '"].station'); return; }
+      if (act === 'step') { UI.sel = b.dataset.step; renderCourse(); refocus('.node[data-step="' + b.dataset.step + '"]'); return; }
+      if (CR.set) endSet(true);
+      if (act === 'start') startStep(b.dataset.step, { play: true, scroll: true });
+      if (act === 'prove') startStep(b.dataset.step, { phase: 'prove', play: true, scroll: true });
+      if (act === 'test') { const u = UNIT[b.dataset.unit]; startStep(hardest(u).id, { phase: 'test', unit: u.id, play: true, scroll: true }); }
+    });
+    const refocus = (sel) => { const n = document.querySelector('#path ' + sel); if (n) n.focus({ preventScroll: true }); };
+    $('doors').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-place]');
+      if (b) place(b.dataset.place);
+      if (e.target.closest('#door-warm')) questOpen();
+    });
+    $('set-go').addEventListener('click', () => { if (!CR.set) startSet(); });
+    $('cs-prove').addEventListener('click', () => { const st = curStep(); if (st) startStep(st.id, { phase: 'prove', play: true }); });
+    $('cs-next').addEventListener('click', () => { const n = curStep() && nextStep(curStep()); if (n) startStep(n.id, {}); });
+    $('cs-setstop').addEventListener('click', () => { stop(); endSet(false); });
+    $('cs-leave').addEventListener('click', () => { S.course.cur = null; CR.set = null; hideResult(); stop(); saveState(); renderCourse(); relayout(); });
+    $('r-next').addEventListener('click', () => { if (CR.setEnd) { hideResult(); renderCourse(); relayout(); return; } resultAct('next'); });
+    $('r-again').addEventListener('click', () => resultAct('again'));
+    $('r-alt').addEventListener('click', () => resultAct('alt'));
+    document.querySelectorAll('[data-goal] button').forEach((b) => b.addEventListener('click', () => {
+      S.course.goal = +b.dataset.val;
+      const d = today();
+      if ((S.course.days[d] || 0) >= S.course.goal * 60) goalMet(d);
+      saveState(); paintGame();
+    }));
     let armed = 0;
     $('course-reset').addEventListener('click', (e) => {
       if (Date.now() - armed > 4000) { armed = Date.now(); e.target.textContent = 'Tap again to erase progress'; setTimeout(() => { e.target.textContent = 'Reset progress'; }, 4000); return; }
-      armed = 0; S.course.done = {}; e.target.textContent = 'Reset progress'; saveState(); renderCourse();
+      armed = 0; e.target.textContent = 'Reset progress';
+      Object.assign(S.course, { done: {}, skip: {}, place: null, pts: 0, acc: 0, warm: {} });
+      UI.open = null; UI.sel = null; UI.chaps = {};
+      saveState(); renderCourse();
     });
     renderCourse();
   }
 
-  /* ---------- tutorial: a walk through the full tool, one section and one small task at a time ---------- */
+  /* ---------- the warm-up: six small quests on the Practice page, the tutorial as the course's first station ---------- */
 
-  // snap() records what a task starts from; done(t) says whether the task has been done since.
-  const TOUR_STEPS = [
-    { title: 'A two-minute tour', text: 'This page writes a line through the chords of a tune and plays the band behind it. The tour visits each part of the page and gives you one small thing to try in it.' },
-    { sel: '#stage', title: 'The fretboard', text: 'The big name is the chord that is sounding. The dots are its notes inside the stretch of frets you practise in; everything the tool writes stays in that position.',
-      task: 'Move the position with + or −.', snap: () => S.pos, done: (t) => S.pos !== t.snap },
-    { sel: '#transport', title: 'Playback', text: 'Play starts the backing and the line. The tempo sits beside it. Space also plays and pauses; the arrow keys step through the bars.',
-      task: 'Press Play, listen for a bar, then pause.', done: (t) => { if (P.playing && !P.countIn) t.heard = true; return !!t.heard && !P.playing; } },
-    { sel: '#tune-line', title: 'The tune', text: 'Tap the name to pick a standard or a chord drill, change the key, or write your own chart.',
-      task: 'Choose another tune, or another key.', snap: () => S.songId + '|' + S.transpose, done: (t) => S.songId + '|' + S.transpose !== t.snap },
-    { sel: '#pattern-row', title: 'The pattern', text: 'What to play on each chord, as one sentence. Each chip is one choice: tap it to change it. More holds lead-in notes, scales on dominant 7ths and ready-made templates.',
-      task: 'Change any chip, for example Arpeggios to Scales.', snap: () => TPL_FIELDS.map((k) => S[k]).join('|'), done: (t) => TPL_FIELDS.map((k) => S[k]).join('|') !== t.snap },
-    { sel: '#chart-pane', pane: 'chart', title: 'The chart', text: 'The whole form, with the bar you are on lit. When the line uses scales, each chord shows its scale and a tap changes it.',
-      task: 'Click a bar to loop it. Click a second bar to loop from one to the other.', snap: () => JSON.stringify(S.loop), done: (t) => JSON.stringify(S.loop) !== t.snap },
-    { sel: '#line-pane', pane: 'line', title: 'The line', text: 'The line the tool wrote, as tab or on the staff. Both follow the playhead. Lead-in notes are lighter.',
-      task: 'Switch between Tab and Notation.', snap: () => S.lineView, done: (t) => S.lineView !== t.snap },
-    { sel: '#open-saved', title: 'Saved', text: 'An exercise keeps everything: the tune, the bars you loop, the pattern and the tempo. Save it here, and pass it on as a share code.' },
-    { title: 'That is the tool', text: 'Sound holds the backing rhythm, the mix, a speed trainer and a test mode that listens to you play. Help has the keys and this tour. The Course page uses the same tool to go from one note on one chord to whole tunes.', end: true },
+  // snap() records what a quest starts from; done(t) says whether it has been done since.
+  const QUESTS = [
+    { id: 'pos', sel: '#stage', title: 'Move the position', text: 'The dots are the chord\'s notes in the frets you practise in. Press + or − beside the fretboard.',
+      snap: () => S.pos, done: (t) => S.pos !== t.snap },
+    { id: 'play', sel: '#transport', title: 'Play and pause', text: 'Press Play, listen for a bar, then pause. Space does the same.',
+      done: (t) => { if (P.playing && !P.countIn) t.heard = true; return !!t.heard && !P.playing; } },
+    { id: 'tune', sel: '#tune-line', title: 'Change the tune', text: 'Tap the tune\'s name to pick another standard or a drill, or change the key.',
+      snap: () => S.songId + '|' + S.transpose, done: (t) => S.songId + '|' + S.transpose !== t.snap },
+    { id: 'pattern', sel: '#pattern-row', title: 'Change the pattern', text: 'Each chip is one choice. Tap one, for example Arpeggios, and pick Scales.',
+      snap: () => TPL_FIELDS.map((k) => S[k]).join('|'), done: (t) => TPL_FIELDS.map((k) => S[k]).join('|') !== t.snap },
+    { id: 'loop', sel: '#chart-pane', pane: 'chart', title: 'Loop a bar', text: 'Click a bar on the chart to loop it; a second bar stretches the loop.',
+      snap: () => JSON.stringify(S.loop), done: (t) => JSON.stringify(S.loop) !== t.snap },
+    { id: 'view', sel: '#line-pane', pane: 'line', title: 'Switch tab and notation', text: 'The line is shown as tab or on the staff. Switch between them.',
+      snap: () => S.lineView, done: (t) => S.lineView !== t.snap },
   ];
-  const TOUR = { i: -1, t: null, timer: 0 };
+  const QS = { on: false, i: 0, snaps: {}, timer: 0, flash: 0 };
   // Put the card in the corner furthest from what it talks about.
   function placeCoach(target) {
     const c = $('coach');
@@ -1818,50 +2445,86 @@
     c.classList.remove('at-left', 'at-top');
     if (k.height && r.top > window.innerHeight / 2) c.classList.add('at-top');
   }
-  function tourShow(i) {
-    document.querySelectorAll('.tour-target').forEach((e) => e.classList.remove('tour-target'));
-    clearInterval(TOUR.timer);
-    if (i < 0 || i >= TOUR_STEPS.length) { TOUR.i = -1; $('coach').hidden = true; return; }
+  function questOpen() {
     Layer.close(false);
-    if (S.view !== 'practice') { setView('practice'); location.hash = '#/practice'; }
-    const st = TOUR_STEPS[i];
-    TOUR.i = i;
-    TOUR.t = { snap: st.snap ? st.snap() : null };
+    if (S.view !== 'practice') { location.hash = '#/practice'; setView('practice'); }
+    QS.on = true;
+    QUESTS.forEach((q) => { QS.snaps[q.id] = { snap: q.snap ? q.snap() : null }; });
+    const first = QUESTS.findIndex((q) => !S.course.warm[q.id]);
+    QS.i = first < 0 ? 0 : first;
     $('coach').hidden = false;
-    $('coach-n').textContent = 'Tour, ' + (i + 1) + ' of ' + TOUR_STEPS.length;
-    $('coach-title').textContent = st.title;
-    $('coach-text').textContent = st.text;
-    // under 1000 px the chart and the line are tabs: show the one this step is about
-    if (st.pane === 'chart' && paneNow() !== 'chart') setPaper('chart');
-    if (st.pane === 'line' && paneNow() === 'chart' && !wide()) setPaper(S.lineView);
-    const target = st.sel ? document.querySelector(st.sel) : null;
+    questShow(true);
+    clearInterval(QS.timer);
+    QS.timer = setInterval(questTick, 300);
+  }
+  function questClose() {
+    QS.on = false; clearInterval(QS.timer);
+    document.querySelectorAll('.tour-target').forEach((e) => e.classList.remove('tour-target'));
+    $('coach').hidden = true;
+  }
+  function questTick() {
+    if (!QS.on) return;
+    let got = 0;
+    QUESTS.forEach((q) => {
+      if (S.course.warm[q.id] || !q.done(QS.snaps[q.id])) return;
+      S.course.warm[q.id] = true; got++;
+      addPoints(POINTS.quest);
+    });
+    if (!got) return;
+    saveState();
+    const all = warmDone() === QUESTS.length;
+    QS.flash = Date.now();
+    if (S.course.warm[QUESTS[QS.i].id]) { const n = QUESTS.findIndex((q) => !S.course.warm[q.id]); if (n >= 0) QS.i = n; }
+    questShow(false);
+    chime(all);
+    if (S.view === 'course') renderCourse();
+  }
+  function questShow(scroll) {
+    document.querySelectorAll('.tour-target').forEach((e) => e.classList.remove('tour-target'));
+    const n = warmDone(), all = n === QUESTS.length, q = QUESTS[QS.i];
+    $('coach-n').textContent = all ? 'Warm-up done' : 'Warm-up, ' + n + ' of ' + QUESTS.length + ' done';
+    const pips = $('coach-pips');
+    pips.textContent = '';
+    QUESTS.forEach((x, i) => {
+      const p = el('button', 'pip-q' + (S.course.warm[x.id] ? ' ok' : '') + (i === QS.i && !all ? ' cur' : ''));
+      p.type = 'button'; p.dataset.q = String(i);
+      p.setAttribute('aria-label', x.title + (S.course.warm[x.id] ? ', done' : ''));
+      p.title = x.title;
+      p.append(star(!!S.course.warm[x.id]));
+      pips.append(p);
+    });
+    $('coach-pts').textContent = '+' + POINTS.quest + ' points each';
+    $('coach-title').textContent = all ? 'You know your way around' : q.title;
+    $('coach-text').textContent = all ? 'All six quests done, ' + QUESTS.length * POINTS.quest + ' points. The course starts with one note on one chord, or play today\'s set.' : q.text;
+    const ok = !all && S.course.warm[q.id];
+    $('coach-task').hidden = !ok;
+    $('coach-task').textContent = ok ? 'Done' : '';
+    $('coach-next').hidden = all;
+    $('coach-next').textContent = 'Another quest';
+    $('coach-course').hidden = !all;
+    $('coach').classList.toggle('flash', Date.now() - QS.flash < 900 && !reduceMotion);
+    if (all) { placeCoach(null); return; }
+    if (q.pane === 'chart' && paneNow() !== 'chart') setPaper('chart');
+    if (q.pane === 'line' && paneNow() === 'chart' && !wide()) setPaper(S.lineView);
+    const target = document.querySelector(q.sel);
     if (target) {
       target.classList.add('tour-target');
       const r = target.getBoundingClientRect();
-      if (r.top < 0 || r.bottom > window.innerHeight) target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' });
+      if (scroll !== false && (r.top < 0 || r.bottom > window.innerHeight)) target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' });
     }
     placeCoach(target);
-    $('coach-back').hidden = i === 0;
-    $('coach-course').hidden = !st.end;
-    const tick = () => {
-      const ok = !st.task || !!TOUR.t.ok || !!st.done(TOUR.t);
-      TOUR.t.ok = ok;
-      $('coach-task').hidden = !st.task;
-      $('coach-task').classList.toggle('ok', ok);
-      $('coach-task').textContent = st.task ? (ok ? 'Done: ' : 'Try it: ') + st.task : '';
-      $('coach-next').classList.toggle('ghost', !ok);
-      $('coach-next').textContent = st.end ? 'Finish' : i === 0 ? 'Start' : ok ? 'Next' : 'Skip';
-    };
-    tick();
-    if (st.task) TOUR.timer = setInterval(tick, 300);
   }
   function wireTour() {
-    $('tour-open').addEventListener('click', () => { Layer.close(false); tourShow(0); });
-    $('coach-x').addEventListener('click', () => tourShow(-1));
-    $('coach-back').addEventListener('click', () => tourShow(TOUR.i - 1));
-    $('coach-next').addEventListener('click', () => tourShow(TOUR.i + 1 < TOUR_STEPS.length ? TOUR.i + 1 : -1));
-    $('coach-course').addEventListener('click', () => { tourShow(-1); location.hash = '#/course'; });
-    // a first visit gets the offer; a browser driven by a test script does not
+    $('tour-open').addEventListener('click', () => { Layer.close(false); questOpen(); });
+    $('coach-x').addEventListener('click', questClose);
+    $('coach-next').addEventListener('click', () => {
+      const open = QUESTS.map((q, i) => i).filter((i) => !S.course.warm[QUESTS[i].id]);
+      if (!open.length) return;
+      QS.i = open[(open.indexOf(QS.i) + 1) % open.length];
+      questShow(true);
+    });
+    $('coach-pips').addEventListener('click', (e) => { const p = e.target.closest('[data-q]'); if (p) { QS.i = +p.dataset.q; questShow(true); } });
+    $('coach-course').addEventListener('click', () => { questClose(); location.hash = '#/course'; });
   }
 
   /* ---------- pattern templates: the pattern settings, for any tune ---------- */
@@ -2070,8 +2733,8 @@
     document.querySelectorAll('.seg').forEach((seg) => {
       seg.addEventListener('click', (e) => {
         const b = e.target.closest('button');
-        if (!b || b.disabled) return;
         const key = seg.dataset.key;
+        if (!b || b.disabled || !key) return;
         S[key] = seg.dataset.num ? Number(b.dataset.val) : b.dataset.val;
         if (key === 'subdiv') { S.swing = S.subdiv === 'swing'; if (S.swing) S.subdiv = 'eighth'; }
         if (key === 'repeat') { dropFutureLines(); syncControls(); describeLine(V.line || getLine(V.chorus)); saveState(); return; }
