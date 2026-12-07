@@ -37,8 +37,10 @@
     vol: { click: 0.7, chords: 0.55, bass: 0.6, line: 0.7 }, custom: [],
     trainer: { on: false, from: 80, to: 140, step: 5 },
     exercises: [], exGone: [], exCurrent: null, templates: [], micLatency: null, repeat: 'continue',
-    folds: {}, order: [],
+    paper: 'chart', lineView: 'tab', // which paper pane shows under 1000 px, and tab or notation
   };
+  // Older pages saved `order` and `folds` for draggable, folding sections. They are not in DEFAULTS, so
+  // loadState never copies them and the next save drops them.
   const S = JSON.parse(JSON.stringify(DEFAULTS));
 
   let FRESH = false; // nothing saved yet: a first visit
@@ -59,8 +61,8 @@
     sanitize();
   }
   function sanitize() {
-    if (!S.folds || typeof S.folds !== 'object' || Array.isArray(S.folds)) S.folds = {};
-    S.order = Array.isArray(S.order) ? S.order.filter((x) => typeof x === 'string').slice(0, 20) : [];
+    if (!['chart', 'tab', 'staff'].includes(S.paper)) S.paper = 'chart';
+    if (!['tab', 'staff'].includes(S.lineView)) S.lineView = 'tab';
     S.micLatency = S.micLatency == null || !Number.isFinite(+S.micLatency) ? null : clamp(Math.round(+S.micLatency), 0, 400);
     S.tempo = clamp(Math.round(+S.tempo) || 96, 40, 260);
     const tr = S.trainer && typeof S.trainer === 'object' ? S.trainer : {};
@@ -295,8 +297,7 @@
 
   /* ---------- speed trainer ---------- */
 
-  function showTempo() { $('tempo').value = S.tempo; $('tempo-num').value = S.tempo; playSummary(); }
-  function playSummary() { $('dock-bpm').textContent = S.tempo; $('play-sum').textContent = S.tempo + ' bpm · ' + (P.playing ? 'playing' : P.fresh ? 'stopped' : 'paused'); }
+  function showTempo() { $('tempo').value = S.tempo; $('tempo-num').value = S.tempo; }
 
   // Called each time the loop comes round: move the tempo one step toward the target and hold there.
   function stepTrainer() {
@@ -321,12 +322,13 @@
       const up = t.to >= t.from;
       const done = up ? S.tempo >= t.to : S.tempo <= t.to;
       const next = up ? Math.min(t.to, S.tempo + t.step) : Math.max(t.to, S.tempo - t.step);
-      txt = 'Loop ' + (P.chorus + 1) + ' at ' + S.tempo + ' bpm · ' + (done ? 'holding here' : 'next loop ' + next);
+      txt = 'Loop ' + (P.chorus + 1) + ' at ' + S.tempo + ' bpm, ' + (done ? 'holding here' : 'next loop ' + next);
     }
     $('trainer-status').textContent = txt;
     $('trainer-sum').textContent = !t.on ? 'Off'
-      : P.playing ? 'Loop ' + (P.chorus + 1) + ' · ' + S.tempo + ' bpm'
-        : t.from + ' → ' + t.to + ' bpm, ' + (t.to >= t.from ? '+' : '−') + t.step + ' each loop';
+      : P.playing ? 'Loop ' + (P.chorus + 1) + ', ' + S.tempo + ' bpm'
+        : t.from + ' to ' + t.to + ' bpm, ' + (t.to >= t.from ? '+' : '−') + t.step + ' each loop';
+    toolsFlag();
   }
 
   /* ---------- scheduler ---------- */
@@ -401,11 +403,6 @@
     b.classList.toggle('on', P.playing);
     b.setAttribute('aria-pressed', String(P.playing));
     $('play-label').textContent = P.playing ? 'Pause' : P.fresh ? 'Play' : 'Resume';
-    $('play-mini').classList.toggle('on', P.playing);
-    $('dock-play').classList.toggle('on', P.playing);
-    $('dock-play').setAttribute('aria-label', P.playing ? 'Pause' : P.fresh ? 'Play' : 'Resume');
-    $('play-mini').setAttribute('aria-label', P.playing ? 'Pause' : P.fresh ? 'Play' : 'Resume');
-    playSummary();
     $('stop').disabled = P.fresh && !P.playing;
   }
 
@@ -422,6 +419,7 @@
         if (S.trainer.on) { S.tempo = S.trainer.from; showTempo(); }
       }
       P.fresh = false; P.playing = true; P.queue.length = 0;
+      V.stale = true; // the first tick replaces "Ready" or "Paused" even on the bar already shown
       P.tick = barOf(P.tick) * M.an.ticksPerBar;
       P.countIn = S.countIn ? M.an.ticksPerBar : 0;
       P.nextTime = A.ctx.currentTime + 0.08;
@@ -447,9 +445,9 @@
     P.tick = (V.bar >= 0 ? V.bar : barOf(P.tick)) * M.an.ticksPerBar;
     dropFutureLines();
     if (V.bar >= 0) {
-      const txt = 'Paused · bar ' + (V.bar + 1) + ' of ' + M.an.bars.length;
+      const txt = 'Paused, bar ' + (V.bar + 1) + ' of ' + M.an.bars.length;
       $('now-label').textContent = txt;
-      $('dock-sub').textContent = txt;
+      $('tp-sub').textContent = 'paused, bar ' + (V.bar + 1) + ' of ' + M.an.bars.length;
     } else showCursor();
     setPlayUI(); trainerStatus();
   }
@@ -522,9 +520,8 @@
     const nb = M.an.bars.length;
     const keyName = E.keyNameFor(M.song, S.transpose);
     $('tune-name').textContent = M.song.title;
-    $('tune-meta').textContent = nb
-      ? prettyAcc(keyName.replace(/m$/, '')) + (/m$/.test(keyName) ? ' minor' : ' major') + ' · ' + nb + ' bars · ' + M.an.beatsPerBar + '/4'
-      : 'no bars yet';
+    $('key-name').textContent = prettyAcc(keyName.replace(/m$/, '')) + (/m$/.test(keyName) ? ' minor' : ' major');
+    $('tune-meta').textContent = nb ? nb + ' bars, ' + M.an.beatsPerBar + '/4' : 'No bars yet';
     const unpicked = S.scalePicks[M.song.id] ? E.analyze(M.song, S.transpose, { domRule: S.domRule }) : M.an; // what each chord is without a pick
     M.an.bars.forEach((bar, b) => {
       const cell = el('div', 'bar' + (bar.chords.length > 1 ? ' multi' : ''));
@@ -550,7 +547,7 @@
       host.append(cell);
       V.cells.push(cell);
     });
-    if (!nb) host.append(el('p', 'empty', 'This chart has no bars yet. Open Edit chart to add some.'));
+    if (!nb) host.append(el('p', 'empty', 'This chart has no bars yet. Open the tune and edit the chart to add some.'));
     paintLoop();
   }
 
@@ -608,10 +605,11 @@
     const nb = M.an.bars.length;
     V.cells.forEach((c, b) => c.classList.toggle('out', b < M.range.from || b > M.range.to));
     const looping = !!S.loop;
-    $('loop-clear').hidden = !looping;
+    $('loop-clear').hidden = !looping; $('loop-all').hidden = !looping;
     $('loop-info').textContent = looping
       ? (S.loop.from === S.loop.to ? 'Looping bar ' + (S.loop.from + 1) : 'Looping bars ' + (S.loop.from + 1) + '–' + (S.loop.to + 1))
       : (nb ? 'Looping the whole form' : '');
+    if (looping) $('loop-chip-t').textContent = S.loop.from === S.loop.to ? 'Bar ' + (S.loop.from + 1) : 'Bars ' + (S.loop.from + 1) + '–' + (S.loop.to + 1);
   }
 
   // Changing the loop never rewrites the line: the looped bars keep the notes they already had.
@@ -698,7 +696,7 @@
     const tpbar = M.an.ticksPerBar, nb = M.range.to - M.range.from + 1;
     const step = S.subdiv === 'whole' ? tpbar : E.SUBDIV[S.subdiv];
     const perBar = Math.ceil(tpbar / step);
-    const W = Math.max(280, Math.floor(host.clientWidth) - 2);
+    const W = Math.max(280, Math.floor(lineWidth()) - 2);
     const PAD = 8;
     // phones get a slightly tighter minimum, so a bar of 8ths still fits two to a row
     const fit = Math.floor((W - 2 * PAD) / (W < 420 ? Math.max(perBar * 15.5 + 18, 96) : Math.max(perBar * 17 + 26, 100)));
@@ -766,7 +764,7 @@
     host.classList.toggle('full', !!S.tabFull);
     V.stEls = []; V.stRows = [];
     const line = V.line, lay = V.lay;
-    if (!$('notation-fold').open || !line || !lay || !M.total) return;
+    if (!line || !lay || !M.total) return;
     const { W, PAD, bpr, byBar } = lay;
     const tpbar = M.an.ticksPerBar, nb = M.range.to - M.range.from + 1;
     const step = S.subdiv === 'whole' ? tpbar : E.SUBDIV[S.subdiv];
@@ -860,9 +858,10 @@
         + { '1': 'ascending', '-1': 'descending', '2': 'up on one chord, down on the next', '-2': 'down on one chord, up on the next' }[String(S.dir)];
     const lead = S.material === 'scale' ? '' : { below: ' with a half step below each note', enclosure: ' with an enclosure around each note' }[S.approach] || '';
     let txt = what + lead + ' in ' + rhythm + ', ' + how;
-    if (S.mode === 'connect' && S.repeat !== 'same' && !P.fresh && V.chorus > 0) txt += ' · time ' + (V.chorus + 1) + ' round';
+    if (S.mode === 'connect' && S.repeat !== 'same' && !P.fresh && V.chorus > 0) txt += ', time ' + (V.chorus + 1) + ' round';
     if (!line.notes.length) txt = 'No notes of these chords fall inside this position. Try a wider reach.';
     $('line-meta').textContent = txt;
+    $('line-meta').classList.toggle('warn', !line.notes.length);
   }
 
   /* ---------- what is sounding now ---------- */
@@ -890,21 +889,18 @@
     $('now-scale').textContent = S.material === 'scale'
       ? prettyAcc(ch.rootName) + ' ' + prettySuffix(ch.scale.name)
       : S.material === 'tone' ? 'The ' + (one === 0 ? 'root' : ['root', '3rd', '5th', '7th'][S.startTone]) + ' of the chord'
-      : (S.material === 'triad' ? 'Triad' : 'Arpeggio') + ' · fits ' + prettyAcc(ch.rootName) + ' ' + prettySuffix(ch.scale.name);
+      : (S.material === 'triad' ? 'Triad' : 'Arpeggio') + ', fits ' + prettyAcc(ch.rootName) + ' ' + prettySuffix(ch.scale.name);
     $('now-notes').textContent = ivs.map((iv) => noteName(ch.rootPc + iv)).join('  ');
     $('now-next').textContent = chordText(nextChord(bar, ci));
-    const posText = S.pos === 0 ? 'open position' : 'position ' + ROMAN[S.pos];
-    $('stage-chord').textContent = chordText(ch);
-    $('stage-sum').textContent = posText + ' · ' + label + ' · next ' + chordText(nextChord(bar, ci));
-    $('dock-chord').textContent = chordText(ch);
-    $('dock-sub').textContent = label + ' · next ' + chordText(nextChord(bar, ci));
+    $('tp-chord').textContent = chordText(ch);
+    $('tp-sub').textContent = label.charAt(0).toLowerCase() + label.slice(1);
     drawDots(ch);
   }
 
   // Not playing: show the bar the playhead is parked on, with its chord, shape and first note.
   function showCursor(keepTab) {
     if (!M.total) {
-      $('now-label').textContent = 'No chart'; $('now-chord').textContent = '—';
+      $('now-label').textContent = 'No chart'; $('now-chord').textContent = '–'; $('tp-chord').textContent = ''; $('tp-sub').textContent = '';
       $('now-scale').textContent = ''; $('now-notes').textContent = ''; $('now-next').textContent = '';
       if (FB) drawDots(null);
       return;
@@ -914,11 +910,11 @@
     if (V.bar >= 0 && V.cells[V.bar]) V.cells[V.bar].classList.remove('cur');
     if (V.note >= 0) noteOn(V.note, false);
     V.bar = bar; V.ci = 0; V.note = -1; V.tick = bar * M.an.ticksPerBar; V.chorus = P.chorus;
-    if (!atStart && V.cells[bar]) V.cells[bar].classList.add('cur');
+    if (!atStart && V.cells[bar]) { V.cells[bar].classList.add('cur'); revealBar(bar); }
     const span = M.range.to - M.range.from + 1;
     showChord(bar, 0, atStart
-      ? 'Ready · ' + (span === 1 ? 'bar ' + (M.range.from + 1) : 'bars ' + (M.range.from + 1) + '–' + (M.range.to + 1))
-      : (P.fresh ? 'Ready' : 'Paused') + ' · bar ' + (bar + 1) + ' of ' + nb);
+      ? 'Ready, ' + (span === 1 ? 'bar ' + (M.range.from + 1) : 'bars ' + (M.range.from + 1) + '–' + (M.range.to + 1))
+      : (P.fresh ? 'Ready' : 'Paused') + ', bar ' + (bar + 1) + ' of ' + nb);
     FB.cur.setAttribute('cx', -60); FB.cur.setAttribute('cy', -60);
     if (keepTab || atStart) return;
     const L = getLine(P.chorus);
@@ -940,7 +936,7 @@
   }
 
   function showTick(tick, chorus, beat) {
-    if (tick < 0) { if (beat) pulse(); $('now-label').textContent = 'Count-in'; $('dock-sub').textContent = 'Count-in'; return; }
+    if (tick < 0) { if (beat) pulse(); $('now-label').textContent = 'Count-in'; $('tp-sub').textContent = 'count-in'; return; }
     if (tick % E.TPB === 0) pulse();
     if (tick >= M.total) return;
     const L = getLine(chorus);
@@ -956,11 +952,13 @@
     const chords = M.an.bars[bar].chords;
     let ci = 0;
     for (let i = chords.length - 1; i >= 0; i--) if (bt >= chords[i].startTick) { ci = i; break; }
-    if (bar !== V.bar || ci !== V.ci || $('now-label').textContent === 'Count-in') {
+    if (bar !== V.bar || ci !== V.ci || V.stale || $('now-label').textContent === 'Count-in') {
+      V.stale = false;
       if (V.bar >= 0 && V.cells[V.bar]) V.cells[V.bar].classList.remove('cur');
       V.bar = bar; V.ci = ci;
-      if (V.cells[bar]) V.cells[bar].classList.add('cur');
-      showChord(bar, ci, 'Bar ' + (bar + 1) + ' of ' + M.an.bars.length + (chorus > 0 ? ' · time ' + (chorus + 1) + ' round' : ''));
+      if (V.cells[bar]) { V.cells[bar].classList.add('cur'); if (bar !== V.shownBar) revealBar(bar); }
+      V.shownBar = bar;
+      showChord(bar, ci, 'Bar ' + (bar + 1) + ' of ' + M.an.bars.length + (chorus > 0 ? ', time ' + (chorus + 1) + ' round' : ''));
     }
     const idx = L.noteAt[tick];
     if (idx !== V.note) {
@@ -995,21 +993,21 @@
       });
     });
     $('l-dir').textContent = S.mode === 'connect' && Math.abs(S.dir) === 1 ? 'Start going' : 'Direction';
-    $('l-repeat').textContent = S.mode === 'connect' ? 'Each time round' : 'Each time round · for connected lines only';
+    $('l-repeat').textContent = S.mode === 'connect' ? 'Each time round' : 'Each time round, for connected lines only';
     $('l-start').textContent = S.material === 'tone' ? 'Which note' : 'Start each chord on';
-    $('l-approach').textContent = S.material === 'scale' ? 'Lead-in notes · for arpeggios and triads' : 'Lead-in notes';
-    $('l-domrule').textContent = usesScales() ? 'Scales on dominant 7ths' : 'Scales on dominant 7ths · for scales and enclosures';
+    $('l-approach').textContent = S.material === 'scale' ? 'Lead-in notes, for arpeggios and triads' : 'Lead-in notes';
+    $('l-domrule').textContent = usesScales() ? 'Scales on dominant 7ths' : 'Scales on dominant 7ths, for scales and enclosures';
     $('chart').classList.toggle('with-scales', usesScales());
     $('scale-hint').hidden = !usesScales();
     $('scale-hint').textContent = {
-      chart: 'Each chord shows its scale under it. Tap one to choose another for that chord.',
-      melodic: 'Dominant 7ths take the altered scale when they resolve down a fifth (melodic minor a half step above the root) and Lydian dominant when they do not (melodic minor from the 5th). Tap a scale to change one chord.',
-      harmonic: 'Dominant 7ths that resolve down a fifth take the harmonic minor of the chord they resolve to (Phrygian dominant). Tap a scale to change one chord.',
+      chart: 'Each chord on the chart shows its scale under it. Tap one to choose another for that chord.',
+      melodic: 'Dominant 7ths that resolve down a fifth take the altered scale; the others take Lydian dominant. Tap a scale on the chart to change one chord.',
+      harmonic: 'Dominant 7ths that resolve down a fifth take the harmonic minor of the chord they resolve to. Tap a scale on the chart to change one chord.',
     }[S.domRule];
     $('tempo').value = S.tempo; $('tempo-num').value = S.tempo;
     $('countin').checked = !!S.countIn; $('click24').checked = !!S.click24;
     $('style').value = S.style;
-    $('style').options[0].textContent = "The tune's own · " + STYLE_NAMES[tuneStyle()] + (M.an && M.an.beatsPerBar === 3 && tuneStyle() !== 'ballad' ? ' waltz' : '');
+    $('style').options[0].textContent = "The tune's own: " + STYLE_NAMES[tuneStyle()] + (M.an && M.an.beatsPerBar === 3 && tuneStyle() !== 'ballad' ? ' waltz' : '');
     $('tab-full').checked = !!S.tabFull;
     $('trainer-on').checked = S.trainer.on;
     $('trainer-from').value = S.trainer.from; $('trainer-to').value = S.trainer.to; $('trainer-step').value = S.trainer.step;
@@ -1017,16 +1015,45 @@
     trainerStatus();
     ['click', 'chords', 'bass', 'line'].forEach((k) => { $('vol-' + k).value = Math.round(S.vol[k] * 100); });
     const hi = S.pos + S.span - 1;
-    $('pos-out').textContent = (S.pos === 0 ? 'Open' : 'Pos. ' + ROMAN[S.pos]) + ' · frets ' + S.pos + '–' + hi;
+    $('pos-out').textContent = S.pos === 0 ? 'Open position' : 'Position ' + ROMAN[S.pos];
+    $('pos-frets').textContent = 'Frets ' + S.pos + '–' + hi;
     $('pos-down').disabled = S.pos <= 0; $('pos-up').disabled = S.pos >= MAX_POS;
     soundSummary();
     courseStrip();
     fillTemplates();
+    syncChips();
+  }
+
+  // Each chip shows the choice it holds, so the pattern row reads as one sentence.
+  const CHIP_NAMES = { material: 'Play', subdiv: 'Rhythm', dir: 'Direction', mode: 'Line', startTone: 'Start each chord on', span: 'Reach' };
+  function chipText(key) {
+    const seg = document.querySelector('.seg[data-key="' + key + '"]');
+    const on = seg && seg.querySelector('button[aria-checked="true"]');
+    const txt = on ? on.textContent : '';
+    if (key === 'startTone') return S.material === 'tone' ? ['The root', 'The 3rd', 'The 5th', 'The 7th'][S.startTone] : 'From the ' + ['root', '3rd', '5th', '7th'][S.startTone];
+    if (key === 'dir' && S.mode === 'connect' && Math.abs(S.dir) === 1) return S.dir > 0 ? 'Start going up' : 'Start going down';
+    if (key === 'span') return 'Reach ' + S.span + ' frets';
+    return txt;
+  }
+  function syncChips() {
+    document.querySelectorAll('.chip[data-chip]').forEach((c) => {
+      const key = c.dataset.chip, txt = chipText(key);
+      c.querySelector('.chip-v').textContent = txt;
+      c.setAttribute('aria-label', (key === 'startTone' && S.material === 'tone' ? 'Which note' : CHIP_NAMES[key]) + ': ' + txt);
+      // a choice that cannot change the line right now leaves the sentence
+      const seg = document.querySelector('.seg[data-key="' + key + '"]');
+      c.hidden = !!seg && Array.from(seg.querySelectorAll('button')).every((b) => b.disabled);
+    });
+    const extra = [S.approach !== 'none' && S.material !== 'scale', S.domRule !== 'chart' && usesScales(), S.repeat !== 'continue' && S.mode === 'connect'].filter(Boolean).length;
+    const more = $('more-chip');
+    more.classList.toggle('set', extra > 0);
+
+    more.setAttribute('aria-label', 'More pattern settings' + (extra ? ', ' + extra + ' changed' : ''));
   }
 
   function soundSummary() {
-    $('sound-sum').textContent = [STYLE_NAMES[styleNow()] + (M.an && M.an.beatsPerBar === 3 && styleNow() !== 'ballad' ? ' waltz' : ''), S.countIn ? 'Count-in' : 'No count-in', S.click24 ? 'Click on 2 and 4' : '']
-      .filter(Boolean).join(' · ');
+    $('sound-sum').textContent = [STYLE_NAMES[styleNow()] + (M.an && M.an.beatsPerBar === 3 && styleNow() !== 'ballad' ? ' waltz' : ''), S.countIn ? 'count-in' : 'no count-in', S.click24 ? 'click on 2 and 4' : '']
+      .filter(Boolean).join(', ');
   }
 
   function fillSongSelect() {
@@ -1051,7 +1078,7 @@
     const sel = $('key');
     sel.textContent = '';
     for (let t = 0; t < 12; t++) {
-      const o = el('option', null, prettyAcc(E.keyNameFor(currentSong(), t).replace(/m$/, '')) + (/m$/.test(E.keyNameFor(currentSong(), t)) ? 'm' : '') + (t === 0 ? ' · original' : ''));
+      const o = el('option', null, prettyAcc(E.keyNameFor(currentSong(), t).replace(/m$/, '')) + (/m$/.test(E.keyNameFor(currentSong(), t)) ? 'm' : '') + (t === 0 ? ' (original)' : ''));
       o.value = String(t);
       sel.append(o);
     }
@@ -1341,16 +1368,16 @@
     let txt = 'Play to get a score.';
     if (L && L.total) {
       const bad = L.wrong + L.missed;
-      txt = (L.ok + L.off) + ' of ' + L.total + ' notes right · ' + L.ok + ' on time';
-      if (L.off) txt += ' · ' + L.off + ' early or late';
-      if (bad) txt += ' · ' + bad + ' wrong or missed';
+      txt = (L.ok + L.off) + ' of ' + L.total + ' notes right, ' + L.ok + ' on time';
+      if (L.off) txt += ', ' + L.off + ' early or late';
+      if (bad) txt += ', ' + bad + ' wrong or missed';
       if (L.n >= 4) {
         const ms = Math.round((L.sum / L.n) * 1000);
-        txt += Math.abs(ms) < 12 ? ' · timing centred' : ' · ' + Math.abs(ms) + ' ms ' + (ms > 0 ? 'late' : 'early') + ' on average';
+        txt += Math.abs(ms) < 12 ? ', timing centred' : ', ' + Math.abs(ms) + ' ms ' + (ms > 0 ? 'late' : 'early') + ' on average';
       }
     }
     $('score-detail').textContent = txt;
-    $('score-history').textContent = T.history.length ? 'Loops before this one: ' + T.history.map((h) => pctOf(h) + '%').join(' · ') : '';
+    $('score-history').textContent = T.history.length ? 'Loops before this one: ' + T.history.map((h) => pctOf(h) + '%').join(', ') : '';
     $('test-sum').textContent = !T.on ? 'Off' : L && L.total ? pctOf(L) + '% this loop' : 'Listening';
   }
 
@@ -1408,6 +1435,7 @@
     T.on = true; T.loop = null; T.history = [];
     $('mic-latency').value = Math.round(micLatency() * 1000);
     $('score').hidden = false;
+    toolsFlag();
     testMsg('Listening. Wear headphones so the microphone hears only your guitar. The guide line is silent while test mode is on.');
     paintScore();
     T.timer = setInterval(listen, 12);
@@ -1422,6 +1450,7 @@
     if (T.simBus) T.simBus.disconnect();
     T.on = false; T.stream = null; T.src = null; T.simBus = null; T.an = null;
     $('score').hidden = true;
+    toolsFlag();
     $('mic-level').style.width = '0'; $('mic-note').textContent = '–';
     V.tabEls.forEach((g) => { if (g) g.classList.remove('ok', 'off', 'bad'); });
     testMsg('Wear headphones so the microphone hears only your guitar. The guide line is silent while test mode is on.');
@@ -1582,11 +1611,9 @@
     S.view = view === 'course' ? 'course' : 'practice';
     document.body.dataset.view = S.view;
     document.querySelectorAll('.views a').forEach((a) => { if (a.dataset.view === S.view) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-    // the lesson card leads the page on Course and sits over the transport on Practice
-    const strip = $('course-strip');
-    if (S.view === 'course') document.querySelector('.wrap').prepend(strip);
-    else document.querySelector('#play-fold .transport').prepend(strip);
+    Layer.close(false);
     courseStrip();
+    showPaper();
     if (M.an) relayout();
     if (!quiet) { saveState(); window.scrollTo(0, 0); }
   }
@@ -1628,7 +1655,7 @@
     if (CR.phase === 'free') return 'Minute done at ' + ((S.course.done[st.id] || {}).bpm || S.tempo) + ' bpm. Stay here, change the speed, or go on.';
     const spent = CR.spent + (P.playing && CR.t0 != null ? Math.max(0, A.ctx.currentTime - CR.t0) : 0);
     const left = mmss(Math.max(0, RAMP_SECS - spent) + 0.99);
-    if (P.playing) return left + ' left · ' + RAMP_INC + ' bpm faster every 4 bars';
+    if (P.playing) return left + ' left, ' + RAMP_INC + ' bpm faster every 4 bars';
     if (spent > 0) return 'Paused with ' + left + ' to go.';
     return 'Press Play: one minute from ' + stepBpm(st) + ' bpm, a little faster every 4 bars.';
   }
@@ -1646,18 +1673,19 @@
     $('course-strip').hidden = !st;
     document.body.classList.toggle('in-step', !!st);
     document.body.classList.toggle('no-chart', !!st && ['drill-maj', 'drill-min', 'drill-dom', 'drill-hdim'].includes(st.song)); // one chord needs no chart
-    $('course-cur').textContent = st ? 'Now: ' + st.un + ' · ' + st.unit.title + ' · ' + st.title : '';
+    showPaper();
+    $('course-cur').textContent = st ? 'Now: ' + st.unit.title + ', ' + st.title : '';
     $('course-cur').hidden = !st;
     $('course-meta').textContent = doneN + ' of ' + STEPS.length + ' steps done';
     $('course-bar').style.width = (100 * doneN / STEPS.length) + '%';
     $('course-go').hidden = !!st;
-    $('course-go').textContent = doneN ? 'Continue: ' + firstOpen().unit.title + ' · ' + firstOpen().title : 'Start the course';
+    $('course-go').textContent = doneN ? 'Continue: ' + firstOpen().unit.title + ', ' + firstOpen().title : 'Start the course';
     $('cs-expand').textContent = S.view === 'course' ? 'Open in the full tool' : 'Back to the course page';
     document.querySelectorAll('#course-list .cs-row.cur').forEach((r) => r.classList.remove('cur'));
     if (!st) return;
     const row = document.querySelector('#course-list .cs-row[data-step="' + st.id + '"]');
     if (row) row.classList.add('cur');
-    $('cs-unit').textContent = 'Course · ' + st.un + '.' + (st.unit.steps.indexOf(st) + 1) + ' ' + st.unit.title;
+    $('cs-unit').textContent = 'Step ' + st.un + '.' + (st.unit.steps.indexOf(st) + 1) + ', ' + st.unit.title;
     $('cs-title').textContent = st.title;
     $('cs-tip').textContent = st.tip;
     $('cs-status').textContent = courseStatus();
@@ -1717,41 +1745,61 @@
 
   // snap() records what a task starts from; done(t) says whether the task has been done since.
   const TOUR_STEPS = [
-    { title: 'A two-minute tour', text: 'This page writes a line through the chords of a tune and plays the band behind it. The tour visits each section and gives you one small thing to try in it.' },
-    { sel: '#stage-fold', title: 'The fretboard', text: 'The dots are the notes of the chord that is sounding, inside the stretch of frets you practise in. Everything the tool writes stays in that position.',
+    { title: 'A two-minute tour', text: 'This page writes a line through the chords of a tune and plays the band behind it. The tour visits each part of the page and gives you one small thing to try in it.' },
+    { sel: '#stage', title: 'The fretboard', text: 'The big name is the chord that is sounding. The dots are its notes inside the stretch of frets you practise in; everything the tool writes stays in that position.',
       task: 'Move the position with + or −.', snap: () => S.pos, done: (t) => S.pos !== t.snap },
-    { sel: '#play-fold', title: 'Playback', text: 'Play starts the backing and the line, and the tempo sits beside it. Space also plays and pauses; the arrow keys step through the bars.',
+    { sel: '#transport', title: 'Playback', text: 'Play starts the backing and the line. The tempo sits beside it. Space also plays and pauses; the arrow keys step through the bars.',
       task: 'Press Play, listen for a bar, then pause.', done: (t) => { if (P.playing && !P.countIn) t.heard = true; return !!t.heard && !P.playing; } },
-    { sel: '#tune-fold', title: 'The tune', text: 'Pick a standard, a chord drill, or write your own chart. Any tune can be moved to another key.',
+    { sel: '#tune-line', title: 'The tune', text: 'Tap the name to pick a standard or a chord drill, change the key, or write your own chart.',
       task: 'Choose another tune, or another key.', snap: () => S.songId + '|' + S.transpose, done: (t) => S.songId + '|' + S.transpose !== t.snap },
-    { sel: '#pattern-fold', title: 'The pattern', text: 'What to play on each chord, and how: single notes, triads, arpeggios or scales; the rhythm; the direction; and whether the line starts again on every chord or connects through the changes. Templates are ready-made patterns.',
-      task: 'Change any setting, for example Play: Scales.', snap: () => TPL_FIELDS.map((k) => S[k]).join('|'), done: (t) => TPL_FIELDS.map((k) => S[k]).join('|') !== t.snap },
-    { sel: '#chart-fold', title: 'The chart', text: 'The whole form, with the bar you are on lit. When the line uses scales, each chord shows its scale and a tap changes it.',
+    { sel: '#pattern-row', title: 'The pattern', text: 'What to play on each chord, as one sentence. Each chip is one choice: tap it to change it. More holds lead-in notes, scales on dominant 7ths and ready-made templates.',
+      task: 'Change any chip, for example Arpeggios to Scales.', snap: () => TPL_FIELDS.map((k) => S[k]).join('|'), done: (t) => TPL_FIELDS.map((k) => S[k]).join('|') !== t.snap },
+    { sel: '#chart-pane', pane: 'chart', title: 'The chart', text: 'The whole form, with the bar you are on lit. When the line uses scales, each chord shows its scale and a tap changes it.',
       task: 'Click a bar to loop it. Click a second bar to loop from one to the other.', snap: () => JSON.stringify(S.loop), done: (t) => JSON.stringify(S.loop) !== t.snap },
-    { sel: '#line-fold', also: '#notation-fold', title: 'The line', text: 'The line the tool wrote, as tab, and the same notes on the staff in the section below. Both follow the playhead. Lead-in notes are lighter.',
-      task: 'Tick "Show the whole form".', snap: () => S.tabFull, done: (t) => S.tabFull !== t.snap },
-    { sel: '#ex-fold', title: 'Exercises', text: 'An exercise keeps everything: the tune, the bars you loop, the pattern and the tempo. Name it to save it, and pass it on as a code.' },
-    { title: 'That is the tool', text: 'Under Playback there are also a speed trainer, the backing rhythm and a test mode that listens to you play. The Course page uses this same tool to go from one note on one chord to whole tunes.', end: true },
+    { sel: '#line-pane', pane: 'line', title: 'The line', text: 'The line the tool wrote, as tab or on the staff. Both follow the playhead. Lead-in notes are lighter.',
+      task: 'Switch between Tab and Notation.', snap: () => S.lineView, done: (t) => S.lineView !== t.snap },
+    { sel: '#open-saved', title: 'Saved', text: 'An exercise keeps everything: the tune, the bars you loop, the pattern and the tempo. Save it here, and pass it on as a share code.' },
+    { title: 'That is the tool', text: 'Sound holds the backing rhythm, the mix, a speed trainer and a test mode that listens to you play. Help has the keys and this tour. The Course page uses the same tool to go from one note on one chord to whole tunes.', end: true },
   ];
   const TOUR = { i: -1, t: null, timer: 0 };
+  // Put the card in the corner furthest from what it talks about.
+  function placeCoach(target) {
+    const c = $('coach');
+    c.classList.remove('at-left', 'at-top');
+    if (!target) return;
+    const r = target.getBoundingClientRect(), k = c.getBoundingClientRect();
+    const hits = () => { const q = c.getBoundingClientRect(); return !(r.right < q.left || r.left > q.right || r.bottom < q.top || r.top > q.bottom); };
+    if (!hits()) return;
+    for (const cls of [['at-left'], ['at-top'], ['at-left', 'at-top']]) {
+      c.classList.remove('at-left', 'at-top'); c.classList.add(...cls);
+      if (!hits()) return;
+    }
+    c.classList.remove('at-left', 'at-top');
+    if (k.height && r.top > window.innerHeight / 2) c.classList.add('at-top');
+  }
   function tourShow(i) {
     document.querySelectorAll('.tour-target').forEach((e) => e.classList.remove('tour-target'));
     clearInterval(TOUR.timer);
     if (i < 0 || i >= TOUR_STEPS.length) { TOUR.i = -1; $('coach').hidden = true; return; }
+    Layer.close(false);
     if (S.view !== 'practice') { setView('practice'); location.hash = '#/practice'; }
     const st = TOUR_STEPS[i];
     TOUR.i = i;
     TOUR.t = { snap: st.snap ? st.snap() : null };
     $('coach').hidden = false;
-    $('coach-n').textContent = 'Tutorial · ' + (i + 1) + ' of ' + TOUR_STEPS.length;
+    $('coach-n').textContent = 'Tour, ' + (i + 1) + ' of ' + TOUR_STEPS.length;
     $('coach-title').textContent = st.title;
     $('coach-text').textContent = st.text;
-    [st.sel, st.also].filter(Boolean).forEach((sel) => {
-      const d = document.querySelector(sel);
-      if (!d.open) d.open = true;
-      d.classList.add('tour-target');
-    });
-    if (st.sel) document.querySelector(st.sel).scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' });
+    // under 1000 px the chart and the line are tabs: show the one this step is about
+    if (st.pane === 'chart' && paneNow() !== 'chart') setPaper('chart');
+    if (st.pane === 'line' && paneNow() === 'chart' && !wide()) setPaper(S.lineView);
+    const target = st.sel ? document.querySelector(st.sel) : null;
+    if (target) {
+      target.classList.add('tour-target');
+      const r = target.getBoundingClientRect();
+      if (r.top < 0 || r.bottom > window.innerHeight) target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'nearest' });
+    }
+    placeCoach(target);
     $('coach-back').hidden = i === 0;
     $('coach-course').hidden = !st.end;
     const tick = () => {
@@ -1767,7 +1815,7 @@
     if (st.task) TOUR.timer = setInterval(tick, 300);
   }
   function wireTour() {
-    $('tour-open').addEventListener('click', () => tourShow(0));
+    $('tour-open').addEventListener('click', () => { Layer.close(false); tourShow(0); });
     $('coach-x').addEventListener('click', () => tourShow(-1));
     $('coach-back').addEventListener('click', () => tourShow(TOUR.i - 1));
     $('coach-next').addEventListener('click', () => tourShow(TOUR.i + 1 < TOUR_STEPS.length ? TOUR.i + 1 : -1));
@@ -1834,7 +1882,6 @@
     group('Starter templates', STARTERS);
     sel.value = cur ? cur.id : '';
     $('tpl-delete').hidden = !(cur && S.templates.includes(cur));
-    $('pattern-sum').textContent = cur ? cur.name : 'Your own pattern';
   }
 
   function tplMsg(text) { $('tpl-msg').textContent = text || ''; }
@@ -1919,7 +1966,6 @@
   function wire() {
     $('play').addEventListener('click', () => (P.playing ? pause() : play()));
     $('stop').addEventListener('click', stop);
-    $('play-mini').addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); if (P.playing) pause(); else play(); });
     $('prev-bar').addEventListener('click', () => stepBar(-1));
     $('next-bar').addEventListener('click', () => stepBar(1));
 
@@ -1934,7 +1980,7 @@
       const ed = $('editor');
       ed.hidden = !ed.hidden;
       $('edit-toggle').setAttribute('aria-expanded', String(!ed.hidden));
-      $('edit-toggle').textContent = ed.hidden ? 'Edit chart' : 'Close editor';
+      $('edit-toggle').textContent = ed.hidden ? 'Edit this chart' : 'Close the editor';
       if (!ed.hidden) fillEditor();
     });
     $('ed-save').addEventListener('click', saveChart);
@@ -1957,6 +2003,8 @@
     const setTempo = (v) => { S.tempo = clamp(Math.round(+v) || S.tempo, 40, 260); showTempo(); trainerStatus(); saveState(); };
     $('tempo').addEventListener('input', (e) => setTempo(e.target.value));
     $('tempo-num').addEventListener('change', (e) => setTempo(e.target.value));
+    $('tempo-down').addEventListener('click', () => setTempo(S.tempo - 4));
+    $('tempo-up').addEventListener('click', () => setTempo(S.tempo + 4));
     $('trainer-on').addEventListener('change', (e) => {
       S.trainer.on = e.target.checked;
       if (S.trainer.on && !P.playing) { S.tempo = S.trainer.from; showTempo(); }
@@ -1997,7 +2045,8 @@
     $('pos-up').addEventListener('click', () => setPos(S.pos + 1));
 
     $('loop-clear').addEventListener('click', () => { S.loop = null; applyLoop(); });
-    $('tab-full').addEventListener('change', (e) => { S.tabFull = e.target.checked; $('tab').classList.toggle('full', S.tabFull); saveState(); });
+    $('loop-all').addEventListener('click', () => { S.loop = null; applyLoop(); }); // the same, in the chart's head on a phone
+    $('tab-full').addEventListener('change', (e) => { S.tabFull = e.target.checked; $('tab').classList.toggle('full', S.tabFull); $('staff').classList.toggle('full', S.tabFull); saveState(); });
 
     document.addEventListener('keydown', (e) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -2011,7 +2060,7 @@
         if (t && t.blur && t.closest && t.closest('button, summary, a')) t.blur(); // or the key-up would press it again
         if (P.playing) pause(); else play();
       }
-      else if (e.key === 'Escape') { stop(); }
+      else if (e.key === 'Escape') { if (!e.defaultPrevented) stop(); }
       else if (e.key === 'ArrowLeft') { e.preventDefault(); stepBar(-1); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); stepBar(1); }
       else if (e.key === '[') { setPos(S.pos - 1); }
@@ -2020,11 +2069,12 @@
       else if (e.key === 'ArrowDown') { e.preventDefault(); setTempo(S.tempo - 4); }
     });
 
-    let rz = 0, lastW = $('tab').clientWidth;
+    let rz = 0, lastW = lineWidth();
     window.addEventListener('resize', () => {
       clearTimeout(rz);
       rz = setTimeout(() => {
-        const w = $('tab').clientWidth;
+        showPaper();
+        const w = lineWidth();
         if (w === lastW) return;
         lastW = w;
         renderTab();
@@ -2034,130 +2084,146 @@
     });
   }
 
-  /* ---------- layout: sections can be dragged into any order ---------- */
+  /* ---------- paper: chart beside the line, or three tabs under 1000 px ---------- */
 
-  const LAYOUT = { order: [], open: {} };
-  const topSections = () => Array.from(document.querySelectorAll('.wrap > details'));
-  function applyOrder(ids) {
-    const wrap = document.querySelector('.wrap'), anchor = document.querySelector('.layout-row');
-    const byId = new Map(topSections().map((d) => [d.id, d]));
-    const seen = new Set();
-    ids.concat(LAYOUT.order).forEach((id) => { if (byId.has(id) && !seen.has(id)) { seen.add(id); wrap.insertBefore(byId.get(id), anchor); } });
+  const wide = () => window.matchMedia('(min-width: 1000px)').matches;
+  const noChart = () => document.body.classList.contains('no-chart') && S.view === 'course';
+  // what the paper shows under 1000 px: the chart, the tab or the notation
+  const paneNow = () => (S.paper === 'chart' && noChart() ? S.lineView : S.paper);
+  // The width the tab and the staff are drawn for: the line pane, or the paper when the pane is a hidden tab.
+  function lineWidth() {
+    const w = $('line-body').clientWidth;
+    if (w) return w;
+    const p = $('paper'), cs = getComputedStyle(p);
+    return p.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
   }
-  function saveOrder() { S.order = topSections().map((d) => d.id); saveState(); }
-
-  function wireDrag() {
-    const wrap = document.querySelector('.wrap');
-    LAYOUT.order = topSections().map((d) => d.id);
-    // On a phone, or a short screen such as a tablet on its side, the pattern starts folded so the
-    // fretboard and Play are on screen straight away.
-    if (window.innerWidth < 760 || window.innerHeight < 880) $('pattern-fold').open = false;
-    document.querySelectorAll('details[id]').forEach((d) => { LAYOUT.open[d.id] = d.open; });
-    applyOrder(S.order);
-    topSections().forEach((sec) => {
-      const name = sec.querySelector(':scope > summary .fold-label').textContent;
-      const grip = el('button', 'grip');
-      grip.type = 'button';
-      grip.title = 'Drag to move this section';
-      grip.setAttribute('aria-label', 'Move the ' + name + ' section: drag it, or press the up or down arrow key');
-      const svg = sv('svg', { viewBox: '0 0 12 18', 'aria-hidden': 'true' }, grip);
-      [3, 9, 15].forEach((y) => [3, 9].forEach((x) => sv('circle', { cx: x, cy: y, r: 1.7 }, svg)));
-      sec.querySelector(':scope > summary').append(grip);
-      grip.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); }); // the handle never folds the section
-      grip.addEventListener('keydown', (e) => {
-        if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
-        e.preventDefault(); e.stopPropagation();
-        const list = topSections(), i = list.indexOf(sec), j = i + (e.key === 'ArrowUp' ? -1 : 1);
-        if (j < 0 || j >= list.length) return;
-        wrap.insertBefore(sec, j < i ? list[j] : list[j].nextSibling);
-        saveOrder();
-        grip.focus();
-      });
-      grip.addEventListener('pointerdown', (e) => {
-        if (e.button) return;
-        e.preventDefault();
-        sec.classList.add('dragging');
-        document.documentElement.style.overflowAnchor = 'none'; // or the browser undoes each scroll step as sections move
-        let y = e.clientY, live = true;
-        const place = () => {
-          for (const other of topSections()) {
-            if (other === sec) continue;
-            const r = other.getBoundingClientRect();
-            if (y < r.top || y > r.bottom) continue;
-            const upperHalf = y < r.top + r.height / 2;
-            const otherIsBelow = !!(sec.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING);
-            if (upperHalf && !otherIsBelow) wrap.insertBefore(sec, other);
-            else if (!upperHalf && otherIsBelow) wrap.insertBefore(sec, other.nextSibling);
-            break;
-          }
-        };
-        const move = (ev) => { y = ev.clientY; place(); };
-        // held near the top or bottom edge, the page keeps scrolling so far-away sections can be reached
-        const edge = () => {
-          if (!live) return;
-          const step = y < 70 ? -12 : y > window.innerHeight - 70 ? 12 : 0;
-          if (step) { window.scrollBy(0, step); place(); }
-          requestAnimationFrame(edge);
-        };
-        requestAnimationFrame(edge);
-        const done = () => {
-          live = false;
-          document.documentElement.style.overflowAnchor = '';
-          window.removeEventListener('pointermove', move);
-          window.removeEventListener('pointerup', done); window.removeEventListener('pointercancel', done);
-          sec.classList.remove('dragging');
-          saveOrder();
-        };
-        // listen on the window: the handle itself moves in the page while it is being dragged
-        window.addEventListener('pointermove', move);
-        window.addEventListener('pointerup', done); window.addEventListener('pointercancel', done);
-      });
+  function showPaper() {
+    const p = $('paper'), now = paneNow();
+    p.dataset.show = now; p.dataset.line = S.lineView;
+    p.querySelectorAll('.paper-tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.pane === now)));
+    p.querySelectorAll('.switch button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.line === S.lineView)));
+  }
+  function setPaper(pane) {
+    const before = lineWidth();
+    S.paper = pane;
+    if (pane !== 'chart') S.lineView = pane;
+    showPaper();
+    if (lineWidth() !== before) renderTab();
+    if (V.note >= 0) followNote(V.note, false);
+    if (V.bar >= 0) revealBar(V.bar);
+    saveState();
+  }
+  // Keep the lit bar in view inside the chart, without moving the page.
+  function revealBar(bar) {
+    const box = $('chart-body'), cell = V.cells[bar];
+    if (!cell || box.scrollHeight <= box.clientHeight + 1) return;
+    const top = cell.offsetTop - box.offsetTop, h = cell.offsetHeight;
+    if (top < box.scrollTop) box.scrollTop = Math.max(0, top - 4);
+    else if (top + h > box.scrollTop + box.clientHeight) box.scrollTop = top + h - box.clientHeight + 4;
+  }
+  function wirePaper() {
+    $('paper').addEventListener('click', (e) => {
+      const b = e.target.closest('.paper-tabs button, .switch button');
+      if (b) setPaper(b.dataset.pane || b.dataset.line);
     });
-    $('layout-reset').addEventListener('click', () => {
-      S.order = []; S.folds = {};
-      applyOrder([]);
-      document.querySelectorAll('details[id]').forEach((d) => { d.open = LAYOUT.open[d.id]; });
-      S.folds = {};
-      saveState();
-      renderTab(); drawFretboard();
-      if (P.playing) { V.bar = -1; V.ci = -1; } else showCursor();
-    });
+    showPaper();
   }
 
-  // The dock shows whenever the main Play row is folded away or scrolled out of sight.
-  function wireDock() {
-    $('dock-play').addEventListener('click', () => (P.playing ? pause() : play()));
-    $('dock-prev').addEventListener('click', () => stepBar(-1));
-    $('dock-next').addEventListener('click', () => stepBar(1));
-    const nudge = (d) => { S.tempo = clamp(S.tempo + d, 40, 260); showTempo(); trainerStatus(); saveState(); };
-    $('dock-slower').addEventListener('click', () => nudge(-4));
-    $('dock-faster').addEventListener('click', () => nudge(4));
-    const row = document.querySelector('.transport-main');
-    if (!('IntersectionObserver' in window)) { document.body.classList.add('dock-on'); return; }
-    new IntersectionObserver((entries) => {
-      document.body.classList.toggle('dock-on', !entries[entries.length - 1].isIntersecting);
-    }, { threshold: 0.9 }).observe(row);
-  }
+  /* ---------- popovers and sheets: one open at a time; Esc, an outside click or a choice closes it ---------- */
 
-  function wireFolds() {
-    document.querySelectorAll('details[id]').forEach((d) => {
-      if (typeof S.folds[d.id] === 'boolean') d.open = S.folds[d.id];
-      d.addEventListener('toggle', () => {
-        if (d.open === LAYOUT.open[d.id]) delete S.folds[d.id]; else S.folds[d.id] = d.open;
-        saveState();
-        if (!d.open) return;
-        if (d.id === 'line-fold') renderTab();
-        if (d.id === 'notation-fold') renderStaff();
-        if (d.id === 'stage-fold') { drawFretboard(); if (P.playing) { V.bar = -1; V.ci = -1; } else showCursor(); }
-      });
+  const Layer = {
+    cur: null, opener: null,
+    open(id, opener) {
+      const panel = $(id);
+      if (this.cur === panel) { this.close(true); return; }
+      this.close(false);
+      this.cur = panel; this.opener = opener || null;
+      panel.hidden = false;
+      document.querySelectorAll('[aria-controls="' + id + '"]').forEach((o) => o.setAttribute('aria-expanded', String(o === opener)));
+      if (panel.classList.contains('pop')) this.place();
+      // a popover puts focus on the current choice; a sheet on itself, so Tab walks into it from the top
+      const want = opener && opener.dataset.focus ? $(opener.dataset.focus) : null;
+      const first = want || (panel.classList.contains('pop')
+        ? panel.querySelector('button[aria-checked="true"]:not(:disabled), select, button:not(:disabled)') : panel);
+      if (first) first.focus({ preventScroll: true });
+    },
+    close(restore) {
+      const panel = this.cur;
+      if (!panel) return;
+      panel.hidden = true;
+      document.querySelectorAll('[aria-controls="' + panel.id + '"]').forEach((o) => o.setAttribute('aria-expanded', 'false'));
+      const back = this.opener;
+      this.cur = null; this.opener = null;
+      if (restore && back && back.isConnected && back.offsetParent !== null) back.focus({ preventScroll: true });
+    },
+    // A popover opens under its chip, or above it when there is no room; on a phone the CSS makes it a bottom sheet.
+    place() {
+      const panel = this.cur, o = this.opener;
+      if (!panel || !o || !panel.classList.contains('pop')) return;
+      panel.style.left = ''; panel.style.top = ''; panel.style.maxHeight = '';
+      if (window.innerWidth < 600) return;
+      const r = o.getBoundingClientRect(), tp = $('transport').offsetHeight;
+      const room = window.innerHeight - tp - 8;
+      const pw = panel.offsetWidth;
+      let left = clamp(r.left, 8, window.innerWidth - pw - 8);
+      let top = r.bottom + 6;
+      const ph = panel.scrollHeight;
+      if (top + ph > room && r.top - 6 - ph > 8) top = r.top - 6 - ph;
+      panel.style.left = left + 'px'; panel.style.top = top + 'px';
+      panel.style.maxHeight = Math.max(160, (top > r.top ? room - top : r.top - 14)) + 'px';
+    },
+  };
+  function wireLayers() {
+    document.addEventListener('click', (e) => {
+      const o = e.target.closest('[data-open]');
+      if (o) { Layer.open(o.dataset.open, o); return; }
+      if (e.target.closest('[data-close]')) Layer.close(true);
     });
+    // a choice in a one-question popover closes it (the .seg handler has already run)
+    document.querySelectorAll('.pop[data-pick="close"]').forEach((pop) => pop.addEventListener('click', (e) => {
+      if (e.target.closest('.seg button:not(:disabled)')) Layer.close(true);
+    }));
+    // outside: close. The transport and the tour card stay usable while a sheet is open.
+    document.addEventListener('pointerdown', (e) => {
+      const c = Layer.cur;
+      if (!c || c.contains(e.target) || (Layer.opener && Layer.opener.contains(e.target))) return;
+      if (e.target.closest('[data-open], #coach')) return;
+      if (c.classList.contains('sheet') && e.target.closest('#transport')) return;
+      Layer.close(false);
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || !Layer.cur) return;
+      e.preventDefault(); // the transport's Esc (stop) waits for the next press
+      Layer.close(true);
+    }, true);
+    window.addEventListener('resize', () => Layer.place());
+  }
+  // The Sound button carries a dot while the speed trainer or test mode is on.
+  function toolsFlag() { $('open-sound').classList.toggle('flag', !!(S.trainer.on || T.on)); }
+
+  // The fixed bars' heights, for the layout and for sheets that sit between them.
+  function measureBars() {
+    const set = () => {
+      const root = document.documentElement.style;
+      root.setProperty('--bar-h', $('appbar').offsetHeight + 'px');
+      root.setProperty('--tp-h', $('transport').offsetHeight + 'px');
+    };
+    set();
+    if ('ResizeObserver' in window) {
+      const ro = new ResizeObserver(() => {
+        const before = lineWidth();
+        set();
+        if (M.an && lineWidth() !== before) { renderTab(); drawFretboard(); if (P.playing) { V.bar = -1; V.ci = -1; } else showIdle(); }
+      });
+      ro.observe($('appbar')); ro.observe($('transport'));
+    }
   }
 
   function boot(restored) {
     loadState(restored);
-    wireDrag();
-    wireFolds();
-    wireDock();
+    measureBars();
+    wireLayers();
+    wirePaper();
     fillSongSelect();
     wire();
     wireExercises();
