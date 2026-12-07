@@ -88,6 +88,38 @@ with sync_playwright() as p:
         pg.screenshot(path='shot-layout-%dx%d.png' % (w, h))
         ctx.close()
 
+    # ---------- the course page at each size: placement, the path, a step, the result card
+    ONSCREEN = """(sel) => { const e = document.querySelector(sel); if (!e) return 'missing'; const r = e.getBoundingClientRect(), t = document.getElementById('transport').getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= t.top + 1 && r.height > 0; }"""
+    for name, w, h, touch in SIZES:
+        ctx = b.new_context(viewport={'width': w, 'height': h}, has_touch=touch, is_mobile=touch and w < 600)
+        pg = ctx.new_page(); hook(pg)
+        pg.goto(_env.HOME + '#/course'); pg.wait_for_timeout(500)
+        coarse = pg.evaluate("matchMedia('(pointer: coarse)').matches")
+        def floor(tag):
+            t = pg.evaluate(SMALL)
+            print(f'   {tag:9}: sideways', pg.evaluate('document.documentElement.scrollWidth > innerWidth'), '| play reachable', pg.evaluate(PLAY), '| under 40 px:', t['small'] if coarse else '(not touch)')
+        print(f'course {name} {w}x{h}:')
+        floor('doors')
+        print('              doors on screen', all(pg.evaluate(ONSCREEN, '.door[data-place="%s"]' % d) for d in ['new', 'arps', 'tunes']))
+        pg.click('[data-place="new"]'); pg.wait_for_timeout(300)
+        floor('path')
+        print('              ring', pg.evaluate(ONSCREEN, '#g-ring'), '| set button', pg.evaluate(ONSCREEN, '#set-go'), '| next station', pg.evaluate(ONSCREEN, '.stn.next .station'))
+        pg.click('#g-ring'); pg.wait_for_timeout(150); op = pg.is_visible('#pop-goal'); ins = pg.evaluate(INSIDE, 'pop-goal')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(60); esc = pg.is_hidden('#pop-goal'); foc = pg.evaluate(ACTIVE)
+        pg.click('#g-ring'); pg.wait_for_timeout(100); pg.mouse.click(w - 3, h // 2); pg.wait_for_timeout(60)
+        print('              goal popover: open', op, '| inside', ins, '| Esc', esc, '| focus back', foc, '| outside click closes', pg.is_hidden('#pop-goal'))
+        check(pg, '#countin', False); close(pg)
+        pg.click('.d-btns [data-act="prove"]'); pg.wait_for_timeout(600)
+        floor('in a step')
+        for _ in range(60):
+            if pg.is_visible('#result'): break
+            pg.wait_for_timeout(200)
+        floor('result')
+        print('              result card on screen', pg.evaluate(ONSCREEN, '#r-next'), '| focus on', pg.evaluate(ACTIVE))
+        pg.screenshot(path='shot-course-%dx%d.png' % (w, h))
+        ctx.close()
+
     # ---------- state survives a reload; old saved layouts load and are dropped
     ctx = b.new_context(viewport={'width': 820, 'height': 1180}, has_touch=True)
     pg = ctx.new_page(); hook(pg)

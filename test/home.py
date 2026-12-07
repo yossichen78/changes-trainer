@@ -27,7 +27,7 @@ with sync_playwright() as p:
         pg.click('#nudge-help'); pg.wait_for_timeout(400)
         print(name, 'open help   : pointer', vis('#nudge'), '| help sheet', vis('#sheet-help'), '| what is where:', pg.locator('.where-list dt').all_inner_texts())
         pg.click('#go-home'); pg.wait_for_timeout(400); print(name, 'intro link  :', view(), '| hash', pg.evaluate("location.hash"), '| help sheet', vis('#sheet-help'))
-        pg.click('.go-course'); pg.wait_for_timeout(400); print(name, 'course      :', view(), '| syllabus', vis('#course-list'), '| pointer', vis('#nudge'))
+        pg.click('.go-course'); pg.wait_for_timeout(400); print(name, 'course      :', view(), '| path or placement', vis('#path') or vis('#doors'), '| pointer', vis('#nudge'))
         pg.goto(_env.HOME); pg.reload(); pg.wait_for_timeout(500)
         print(name, 'second visit:', view(), '| pointer', vis('#nudge'))
         ctx.close()
