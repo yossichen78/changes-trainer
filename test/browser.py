@@ -35,5 +35,9 @@ with sync_playwright() as p:
     pg.set_viewport_size({'width':390,'height':844}); pg.wait_for_timeout(400)
     pg.screenshot(path='shot-phone.png')
     print('page scrolls sideways:', pg.evaluate('document.documentElement.scrollWidth > window.innerWidth'))
+    # bar numbers under the tab and the staff must stay small: a class-name clash once blew them up to 48 px
+    sizes = pg.evaluate("[...document.querySelectorAll('svg .t-num')].map(e => parseFloat(getComputedStyle(e).fontSize))")
+    print('bar numbers in tab/notation:', len(sizes), '| largest', max(sizes) if sizes else None, 'px')
+    if not sizes or max(sizes) > 12: errors.append('tab bar numbers are %s px' % (max(sizes) if sizes else 'missing'))
     b.close()
 print('ERRORS:', errors)

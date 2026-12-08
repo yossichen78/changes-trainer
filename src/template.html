@@ -914,11 +914,11 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
 }
 .t-step:hover:not(:disabled) { border-color: var(--stage-ink); }
 .t-step:disabled { opacity: 0.32; cursor: default; }
-.t-num { min-width: 2.2ch; text-align: right; font-family: var(--font-display); font-stretch: 76%; font-weight: 800; font-size: 48px; line-height: 1; color: var(--hit); font-variant-numeric: tabular-nums; }
+.tp-num { min-width: 2.2ch; text-align: right; font-family: var(--font-display); font-stretch: 76%; font-weight: 800; font-size: 48px; line-height: 1; color: var(--hit); font-variant-numeric: tabular-nums; }
 .t-unit { margin: 0 4px 0 -4px; align-self: flex-end; padding-bottom: 6px; font-size: 14px; font-weight: 600; opacity: 0.72; }
 .b-tnote { margin: 2px 0 0; font-size: 14px; opacity: 0.72; max-width: 54ch; }
 .a-pick { margin-top: 12px; }
-.a-pick .t-num { font-size: 64px; }
+.a-pick .tp-num { font-size: 64px; }
 .a-pick .t-step { width: 52px; height: 52px; font-size: 28px; }
 /* the question: three answers, each saying what it will do to the tempo */
 .a-answers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; width: min(660px, 100%); margin-top: 16px; }
@@ -970,8 +970,8 @@ body.brief-on .lesson { display: none; } /* the brief says all of it; give it th
   .a-ans { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 54px; padding: 10px 14px; box-shadow: inset 3px 0 0 var(--a-c); }
   .a-ans b { font-size: 21px; flex: none; }
   .a-ans span { text-align: right; font-size: 13px; }
-  .t-num { font-size: 42px; }
-  .a-pick .t-num { font-size: 56px; }
+  .tp-num { font-size: 42px; }
+  .a-pick .tp-num { font-size: 56px; }
   body.ask-on .lesson { display: none; }
   .b-tl { font-size: 14px; }
 }
@@ -983,9 +983,9 @@ body.brief-on .lesson { display: none; } /* the brief says all of it; give it th
   .a-ans span { font-size: 12.5px; }
   .b-tempo { margin-top: 4px; }
   .b-tnote { display: none; }
-  .t-num { font-size: 38px; }
+  .tp-num { font-size: 38px; }
   .a-pick { margin-top: 4px; }
-  .a-pick .t-num { font-size: 44px; }
+  .a-pick .tp-num { font-size: 44px; }
   body.ask-on .lesson { display: none; }
 }
 
@@ -1129,7 +1129,7 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
     <div class="b-tempo" role="group" aria-labelledby="b-tl">
       <span class="b-tl" id="b-tl">First pass at</span>
       <button type="button" class="t-step" id="b-down" aria-label="Slower first pass">&minus;</button>
-      <output class="t-num" id="b-bpm" aria-live="polite"></output><span class="t-unit">bpm</span>
+      <output class="tp-num" id="b-bpm" aria-live="polite"></output><span class="t-unit">bpm</span>
       <button type="button" class="t-step" id="b-up" aria-label="Faster first pass">+</button>
     </div>
     <p class="b-tnote" id="b-tnote"></p>
@@ -1149,7 +1149,7 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
     </div>
     <div class="b-tempo a-pick" id="a-pick" role="group" aria-label="Practice tempo" hidden>
       <button type="button" class="t-step" id="a-down" aria-label="Slower">&minus;</button>
-      <output class="t-num" id="a-bpm" aria-live="polite"></output><span class="t-unit">bpm</span>
+      <output class="tp-num" id="a-bpm" aria-live="polite"></output><span class="t-unit">bpm</span>
       <button type="button" class="t-step" id="a-up" aria-label="Faster">+</button>
     </div>
     <p class="r-facts" id="a-facts" hidden></p>
