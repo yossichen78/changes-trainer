@@ -88,17 +88,24 @@ with sync_playwright() as p:
         pg.screenshot(path='shot-layout-%dx%d.png' % (w, h))
         ctx.close()
 
-    # ---------- the course page at each size: placement, the path, a step, the result card
+    # ---------- the course page at each size: placement, the path, the brief, the first pass, the question, the stepper,
+    # practice and the test out's result card
     ONSCREEN = """(sel) => { const e = document.querySelector(sel); if (!e) return 'missing'; const r = e.getBoundingClientRect(), t = document.getElementById('transport').getBoundingClientRect();
       return r.top >= 0 && r.bottom <= t.top + 1 && r.height > 0; }"""
+    ALL_ON = "(sel) => [...document.querySelectorAll(sel)].filter((e) => e.offsetParent).map((e) => e.id || e.dataset.ans || e.textContent.trim())"
     for name, w, h, touch in SIZES:
         ctx = b.new_context(viewport={'width': w, 'height': h}, has_touch=touch, is_mobile=touch and w < 600)
+        ctx.add_init_script("window.__ctPassBars = 2")
         pg = ctx.new_page(); hook(pg)
         pg.goto(_env.HOME + '#/course'); pg.wait_for_timeout(500)
         coarse = pg.evaluate("matchMedia('(pointer: coarse)').matches")
         def floor(tag):
             t = pg.evaluate(SMALL)
             print(f'   {tag:9}: sideways', pg.evaluate('document.documentElement.scrollWidth > innerWidth'), '| play reachable', pg.evaluate(PLAY), '| under 40 px:', t['small'] if coarse else '(not touch)')
+        def onscreen(sel):
+            ids = pg.evaluate(ALL_ON, sel)
+            off = [i for i, x in enumerate(pg.locator(sel).all()) if x.is_visible() and not pg.evaluate("(e) => { const r = e.getBoundingClientRect(), t = document.getElementById('transport').getBoundingClientRect(); return r.top >= 0 && r.bottom <= t.top + 1; }", x.element_handle())]
+            return '%d on screen%s' % (len(ids) - len(off), '' if not off else ', OFF SCREEN: %s' % [ids[i] for i in off])
         print(f'course {name} {w}x{h}:')
         floor('doors')
         print('              doors on screen', all(pg.evaluate(ONSCREEN, '.door[data-place="%s"]' % d) for d in ['new', 'arps', 'tunes']))
@@ -112,10 +119,22 @@ with sync_playwright() as p:
         check(pg, '#countin', False); close(pg)
         pg.click('.d-btns [data-act="start"]'); pg.wait_for_timeout(500)
         floor('brief')
-        print('              brief: Start', pg.evaluate(ONSCREEN, '#b-start'), '| I know this', pg.evaluate(ONSCREEN, '#b-skip'))
-        pg.click('#b-skip'); pg.wait_for_timeout(400); pg.click('#b-start'); pg.wait_for_timeout(600)
-        floor('in a step')
-        pg.click('#stop'); pg.wait_for_timeout(200); pg.click('.stn.open [data-act="test"]'); pg.wait_for_timeout(400)
+        print('              brief buttons:', onscreen('#brief button'))
+        for _ in range(30): pg.click('#b-up')
+        pg.click('#b-start'); pg.wait_for_timeout(600)
+        floor('pass')
+        pg.wait_for_selector('#ask:not([hidden])', timeout=20000); pg.wait_for_timeout(300)
+        floor('question')
+        print('              answers:', onscreen('#ask button'), '| focus on', pg.evaluate("document.activeElement.dataset.ans || document.activeElement.id"))
+        pg.click('[data-ans="fast"]'); pg.wait_for_timeout(300)
+        floor('stepper')
+        print('              stepper buttons:', onscreen('#ask button'))
+        pg.click('[data-ans="fast"]') if pg.is_visible('[data-ans="fast"]') else None
+        pg.click('#a-main'); pg.wait_for_timeout(600)
+        floor('practice')
+        print('              practice controls:', onscreen('#cs-next, #cs-slower, #cs-mark'))
+        pg.click('#stop'); pg.wait_for_timeout(200); pg.click('#cs-leave'); pg.wait_for_timeout(200)
+        pg.click('.stn.open [data-act="test"]'); pg.wait_for_timeout(400)
         for _ in range(120):
             if pg.is_visible('#result'): break
             pg.wait_for_timeout(200)
