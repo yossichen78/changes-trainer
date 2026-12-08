@@ -91,6 +91,14 @@ A new star or level gets a short burst on the stage and one phrase from the
 app's synth (silent when the line volume is at zero; no motion with reduced
 motion).
 
+## Test mode is off
+
+The microphone test mode is hidden for now: its section in Sound, its entry in
+Help and its mentions are not shown, and stars are earned on tempo alone. The
+code and its tests are still there. Setting `window.__ctTestMode = true` before
+the page loads brings it back; `test/testmode.py` and the test-mode part of
+`test/course.py` do that.
+
 ## Layout
 
 | Path | What it is |

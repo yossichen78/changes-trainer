@@ -7,6 +7,7 @@ def page(b, sim=None, w=1180):
     pg = b.new_context(viewport={'width':w,'height':1100}).new_page()
     pg.on('console', lambda m: errors.append(m.text) if m.type=='error' else None)
     pg.on('pageerror', lambda e: errors.append('PAGEERROR '+str(e)))
+    pg.add_init_script('window.__ctTestMode = true;')  # test mode is hidden for now; this brings it back
     if sim is not None: pg.add_init_script('window.__ctSim = ' + sim + ';')
     pg.goto(URL); pg.wait_for_timeout(500)
     return pg

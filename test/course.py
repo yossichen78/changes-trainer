@@ -201,7 +201,7 @@ with sync_playwright() as p:
 
     # ---------- test mode: a star also needs 80% of the notes right
     for name, sim in [('good player', '{}'), ('bad player', '{wrongEvery: 2}')]:
-        pg = page(b, 'window.__ctSim = %s;' % sim)
+        pg = page(b, 'window.__ctTestMode = true; window.__ctSim = %s;' % sim)
         pg.click('[data-place="new"]'); pg.wait_for_timeout(300)
         no_countin(pg)
         check(pg, '#test-on'); pg.wait_for_timeout(300); fill(pg, '#mic-latency', '0'); close(pg)

@@ -903,6 +903,9 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
   .brief .r-next { flex: 2 1 0; min-width: 0; }
   .brief #b-skip { flex: 1 1 0; min-width: 0; white-space: nowrap; }
 }
+
+/* test mode is switched off for now: its controls and mentions stay in the page but are not shown */
+body:not(.has-test) [data-test-mode] { display: none !important; }
 </style>
 </head>
 <body data-view="practice">
@@ -939,7 +942,7 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
   <div class="home-facts">
     <div><h3>A line for every chord</h3><p>Single notes, triads, arpeggios or scales, started again on each chord or connected through the changes, with approach notes and enclosures when you want them.</p></div>
     <div><h3>A course that starts where you are</h3><p>167 steps from the root of one chord to whole tunes like Autumn Leaves and Blues for Alice. Each earns up to three stars by tempo, and a step you already know takes fifteen seconds to prove.</p></div>
-    <div><h3>It listens</h3><p>Turn on test mode and it marks what you play against the line, note by note. The speed trainer raises the tempo every time the loop comes round.</p></div>
+    <div><h3>Faster every time round</h3><p>Loop the bars that trip you up and let the speed trainer raise the tempo each time they come back. Save the setup as an exercise and pick it up tomorrow.</p></div>
   </div>
 </section>
 <aside class="course-page" id="course-page" aria-label="Course">
@@ -1278,7 +1281,7 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
         <span id="trainer-status" role="status"></span>
       </div>
     </div>
-    <div class="sec">
+    <div class="sec" data-test-mode>
       <div class="sec-head"><h2>Test mode</h2><span class="meta" id="test-sum">Off</span></div>
       <label class="check"><input type="checkbox" id="test-on"> Listen through the microphone and score my playing</label>
       <div class="row" style="align-items:center">
@@ -1302,7 +1305,7 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
       <h2>What is where</h2>
       <dl class="where-list">
         <dt>Speed trainer</dt><dd>Under Sound. Set a start and an end tempo and a step; each time the loop comes round the tempo goes up by the step.</dd>
-        <dt>Test mode</dt><dd>Under Sound. It listens through the microphone and marks each note right, late or missed. Calibrate it once first.</dd>
+        <dt data-test-mode>Test mode</dt><dd data-test-mode>Under Sound. It listens through the microphone and marks each note right, late or missed. Calibrate it once first.</dd>
         <dt>Backing rhythm</dt><dd>Under Sound. Swing, bossa nova or ballad; each tune starts with its own.</dd>
         <dt>Templates</dt><dd>Under More, on the pattern row. A template is a pattern you can put on any tune.</dd>
         <dt>Exercises</dt><dd>Under Saved. An exercise keeps the tune, the looped bars, the pattern and the tempo, and can be passed on as a code.</dd>
@@ -1333,7 +1336,7 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
 </section>
 
 <div class="nudge" id="nudge" role="status" hidden>
-  <p><strong>New here?</strong> Help has a two-minute tour, and says where the speed trainer, test mode and the rest are.</p>
+  <p><strong>New here?</strong> Help has a two-minute tour, and says where the speed trainer, templates and the rest are.</p>
   <div class="nudge-row"><button type="button" id="nudge-help" class="btn small">Open Help</button><button type="button" id="nudge-x" class="btn ghost small">Not now</button></div>
 </div>
 

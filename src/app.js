@@ -1357,6 +1357,9 @@
 
   /* ---------- test mode: listen through the microphone and score the line ---------- */
 
+  // Test mode is switched off for now. The code stays; `window.__ctTestMode = true` before load brings it back (the tests do).
+  const HAS_TEST = window.__ctTestMode === true;
+  if (HAS_TEST) document.body.classList.add('has-test');
   const T = { on: false, stream: null, src: null, an: null, buf: null, timer: 0, scorer: null, simBus: null, loop: null, history: [], frames: 0, calibrating: false };
   const defaultLatency = () => { const c = A.ctx; return Math.min(0.4, ((c && (c.outputLatency || c.baseLatency)) || 0.02) + 0.03); };
   const micLatency = () => (S.micLatency != null ? S.micLatency / 1000 : defaultLatency());
@@ -2239,11 +2242,11 @@
     rs.setAttribute('aria-label', starWord(R.stars) + ' of three');
     rs.hidden = R.kind === 'test' && R.pass;
     let head, facts = [];
-    const how = R.self ? 'Self-checked' : 'Accuracy ' + R.acc + '%';
+    const how = R.self ? (HAS_TEST ? 'Self-checked' : '') : 'Accuracy ' + R.acc + '%'; // with no test mode there is nothing else it could be
     if (R.kind === 'prove' || R.kind === 'test') {
       if (R.pass) {
         head = R.kind === 'test' ? UNIT[R.unit].title + ': tested out' : 'Passed. Two stars.';
-        facts.push('Held ' + R.best + ' bpm for 4 bars.', R.self ? 'Self-checked.' : 'Accuracy ' + R.acc + '%.');
+        facts.push('Held ' + R.best + ' bpm for 4 bars.'); if (how) facts.push(how + '.');
         if (R.kind === 'test') facts.push((R.marked || 0) + (R.marked === 1 ? ' step' : ' steps') + ' marked done with a star.');
       } else {
         head = 'Not yet';
@@ -2255,7 +2258,7 @@
       if (R.newBest && !R.gained) facts.push('Held 4 bars at ' + R.bpm + ' bpm, up from ' + R.best0 + '.');
       else if (R.best) facts.push('Best ' + R.best + ' bpm held for 4 bars.');
       else if (!R.self) facts.push('No four bars reached ' + ACC_NEED + '% of the notes right, so no tempo counted this time.');
-      facts.push(how + '.');
+      if (how) facts.push(how + '.');
       if (R.stars < 3) facts.push('Next star at ' + t[R.stars] + ' bpm.');
     }
     $('r-head').textContent = head;
