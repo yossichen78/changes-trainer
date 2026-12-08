@@ -13,9 +13,10 @@ What it does beyond that: single notes, triads, arpeggios and scales; lines that
 restart on each chord or connect through the changes; lead-in notes and
 enclosures; a choice of scale per chord; swing, bossa and ballad backing; a speed
 trainer; saved exercises and templates; a microphone test mode; and a course of
-167 steps from one note on one chord to whole tunes, played as a game: stars
-for tempo, points and levels, a daily goal and streak, and a short set picked
-for you each day, with progress kept in the browser.
+167 steps from one note on one chord to whole tunes, played as a game that
+adapts to the player's tempo: stars for tempo, points and levels, a daily goal
+and streak, and a short set picked for you each day, with progress kept in the
+browser.
 
 ## Pages
 
@@ -51,35 +52,59 @@ set". Nothing is locked; "next up" is only a highlight.
 
 - **Placement.** A new player picks a door: "New to this" (the start), "I know
   my arpeggios" (the 2-5-1s) or "I play tunes" (Autumn Leaves). Earlier units
-  are marked as skipped.
+  are marked as skipped. The door also seeds the base tempos (below).
 - **Warm-up.** The first station: six quests on the Practice page (move the
   position, play and pause, change the tune, change the pattern, loop a bar,
   switch tab and notation), done in any order, 10 points each.
+- **The base tempo.** One per note value (half notes, quarters, 8ths,
+  triplets), kept in saved state. "New to this" starts them at 72 / 64 / 54 /
+  50 bpm, "I know my arpeggios" at 96 / 84 / 72 / 64, "I play tunes" at 116 /
+  100 / 86 / 76. A base stays between 40 bpm and the three-star tempo for its
+  note value. A save without base tempos gets the "New to this" values.
+- **The brief**: starting a step first shows, on the stage, what it is: the
+  title, what you play and over what, the position, the three star tempos, and
+  "First pass at 72 bpm" with minus and plus (2 bpm a press; this sets the base
+  for that note value). "Start" and "I know this".
+- **The first pass** plays at that tempo with no speeding up: 4 times through
+  a drill (16 bars) or once through a tune's form. The lesson card counts it
+  ("time 2 of 4", "bar 9 of 32"). Then the stage asks **How was that?**
+  - **Easy** raises the base for this note value to 12% above the tempo just
+    played, and the other note values' bases by 4%, and clears the practice
+    mark. It then offers "Next step" and "Again, faster" (the same pass 15%
+    faster, then the question again).
+  - **Needs work** starts practice at the tempo just played. The base stays.
+  - **Too fast** shows a stepper, prefilled 15% lower (2 bpm a press, no
+    higher than the tempo just played); "Practise at ..." sets the base to it
+    and starts practice there.
+- **Practice** loops the drill and gets 3 bpm faster every 4 bars, with no
+  timer and no further question. The lesson card carries "Move on" (the next
+  step, on its brief), "Slower" (10% down, at least 4 bpm, then rising again)
+  and "Mark for more practice", a toggle. A marked step shows a red dot on its
+  node and a count on its station, is picked first as a review by today's set,
+  and loses the mark when it is later answered "Easy". A reload in the middle
+  of practice reopens the step in practice at the tempo it had reached.
 - **Stars are tempo.** Each step has three targets by note value: half notes
   90 / 130 / 180 bpm, quarters 80 / 120 / 160, 8ths 66 / 96 / 132, triplets
-  60 / 84 / 112. A star is a target held for four bars in a row. With test mode
-  on, those four bars also need 80% of the notes right; otherwise the card says
-  "Self-checked".
-- **Start** plays the one-minute ramp: from a slow tempo (half notes 72,
-  quarters 64, 8ths 54, triplets 50), 6 bpm faster every 4 bars, which reaches
-  the first star inside the minute. The result card then shows the stars, the
-  best tempo, the accuracy or "Self-checked", the points, and offers "Next",
-  "Again, faster" (at the next star's tempo) and "Keep playing".
-- **The brief**: starting a drill first shows, on the stage, what it is: the
-  title, what you play and over what, the position, how the minute runs and
-  the three star tempos, with "Start" and "I know this". In today's set the
-  brief starts the drill by itself after five seconds.
+  60 / 84 / 112. A star is a target held for four bars in a row, in a first
+  pass, "Again, faster" or practice. With test mode on, those four bars also
+  need 80% of the notes right. A new star shows for a moment on the stage and
+  the music goes on.
 - **I know this** asks for no proof: the step is marked as known, with no
   stars and no points, and the next step opens on its brief. It is in the
   brief, at the head of the lesson card and on the path. A known step can
   still be played; its first star replaces the mark. Known steps are left
   out of reviews.
 - **Test out** on a unit plays its hardest step for 4 bars at the two-star
-  tempo; a pass gives every step in the unit at least one star.
+  tempo; a pass gives every step in the unit at least one star. It ends on a
+  result card.
 - **Today's set**: for every 5 minutes of the daily goal, one new step, two
-  reviews (fewest stars, then longest ago; a review starts 6 bpm under its best)
-  and one tune step. It plays through by itself with a five-second card between
-  steps and ends on a summary of what it picked and why.
+  reviews (marked steps first, then fewest stars, then longest ago) and one
+  tune step. It plays through by itself: each brief starts the first pass
+  after 4 seconds (touching its tempo waits for Start), and the question then
+  waits 8 seconds and counts as "Needs work" if nothing is chosen. "Easy"
+  raises the base as above; "Too fast" lowers it 15% and marks the step.
+  There is no practice inside a set. It ends on a summary of what it picked,
+  why, and what you answered.
 - **Points and levels**: 10 points a minute of playing (on either page), 20 a
   new star, 10 a warm-up quest, 10 for each step a test out marks. Levels:
   Woodshed 0, Rehearsal 100, Jam session 300, Sideman 800, Bandleader 2000,
@@ -89,7 +114,9 @@ set". Nothing is locked; "next up" is only a highlight.
 
 A new star or level gets a short burst on the stage and one phrase from the
 app's synth (silent when the line volume is at zero; no motion with reduced
-motion).
+motion). The numbers above are constants at the top of the course section of
+`src/app.js` (`DOOR_BPM`, `PASS_TIMES`, `PRAC_INC`, `AGAIN_UP`, `EASY_UP`,
+`EASY_SPILL`, `TOO_FAST`, `SLOWER`, `BASE_STEP`, `ASK_SECS`, `BRIEF_SECS`).
 
 ## Test mode is off
 
@@ -140,7 +167,7 @@ They print what they observe rather than asserting, so read the output; each
 ends with `ERRORS: [...]`, which should be empty. All of them:
 
 ```sh
-python3 build.py && for t in home browser trainer exercises layout testmode transport scales course tour; do python3 test/$t.py; done
+python3 build.py && for t in brief home browser trainer exercises layout testmode transport scales course tour; do python3 test/$t.py; done
 ```
 
 `test/_env.py` has small helpers that open the popover or sheet holding a
@@ -151,14 +178,18 @@ screen, popovers and sheets opening inside the window and closing with Esc
 (focus back on what opened them) or an outside click, and settings surviving a
 reload. It also checks the course page at each size: the doors, the path
 (with the ring, today's set and the next station on screen without scrolling),
-a step and the result card.
+the brief, a first pass, the question, the slower-tempo stepper, practice and
+the test out's result card, with every button on screen.
 
-`test/course.py` plays the course through (about eight minutes, one real
-one-minute ramp) and `test/tour.py` the warm-up. They use hooks the page reads
-only for tests: `window.__ctRampSecs` shortens the minute, `window.__ctClock`
-speeds up practice time, `window.__ctToday = 'YYYY-MM-DD'` moves the local day,
-`window.__ctSim` replaces the microphone with a scripted player, and
-`window.__ctSetPlan()` returns what today's set would pick and why.
+`test/course.py` plays the adaptive course through (about five minutes, with a
+real 16-bar first pass on a drill and a real 32-bar pass on a tune),
+`test/brief.py` the brief and "I know this", and `test/tour.py` the warm-up.
+They use hooks the page reads only for tests: `window.__ctPassBars` sets how
+many bars a first pass lasts, `window.__ctLoopBars` how many bars practice
+plays before it speeds up, `window.__ctClock` speeds up practice time,
+`window.__ctToday = 'YYYY-MM-DD'` moves the local day, `window.__ctSim`
+replaces the microphone with a scripted player, and `window.__ctSetPlan()`
+returns what today's set would pick, at what tempo and why.
 
 ## Deploy
 
@@ -171,7 +202,10 @@ be set to "GitHub Actions" once, under Settings → Pages.
 Settings, exercises, templates and course progress are kept in the browser's
 `localStorage` (key `changes-trainer-v1`). Course progress saved before the
 stars existed (`done[id] = { n, bpm, at }`) turns into stars from its best tempo,
-at least one per step played, and those stars count as points once. Older saves may hold `order` and `folds` from the
+at least one per step played, and those stars count as points once. A save
+from before the base tempos (`course.base`) gets the "New to this" ones; the
+mark for more practice is `done[id].more`, and practice in progress is
+`course.prac = { id, bpm }`. Older saves may hold `order` and `folds` from the
 draggable, folding layout; they are ignored and dropped on the next save. Exercises can be passed between people as share
 codes (`CT1.…`). When the page runs as a Claude artifact it also syncs
 exercises to that artifact's per-user storage; everywhere else that code is
