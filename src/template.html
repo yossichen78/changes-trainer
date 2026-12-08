@@ -904,6 +904,91 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
   .brief #b-skip { flex: 1 1 0; min-width: 0; white-space: nowrap; }
 }
 
+/* the tempo of a first pass, and of practice after "Too fast": the number is the thing */
+.b-tempo { display: flex; align-items: center; justify-content: center; gap: 10px; margin: 8px 0 0; }
+.b-tl { font-size: 15px; font-weight: 600; opacity: 0.86; margin-right: 4px; }
+.t-step {
+  width: 44px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0 0 2px;
+  border: 1.5px solid var(--stage-rule); border-radius: var(--pill); background: transparent; color: var(--stage-ink);
+  font-size: 24px; font-weight: 600; line-height: 1; cursor: pointer;
+}
+.t-step:hover:not(:disabled) { border-color: var(--stage-ink); }
+.t-step:disabled { opacity: 0.32; cursor: default; }
+.t-num { min-width: 2.2ch; text-align: right; font-family: var(--font-display); font-stretch: 76%; font-weight: 800; font-size: 48px; line-height: 1; color: var(--hit); font-variant-numeric: tabular-nums; }
+.t-unit { margin: 0 4px 0 -4px; align-self: flex-end; padding-bottom: 6px; font-size: 14px; font-weight: 600; opacity: 0.72; }
+.b-tnote { margin: 2px 0 0; font-size: 14px; opacity: 0.72; max-width: 54ch; }
+.a-pick { margin-top: 12px; }
+.a-pick .t-num { font-size: 64px; }
+.a-pick .t-step { width: 52px; height: 52px; font-size: 28px; }
+/* the question: three answers, each saying what it will do to the tempo */
+.a-answers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; width: min(660px, 100%); margin-top: 16px; }
+.a-ans {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 5px; min-height: 86px; padding: 14px 16px 13px; text-align: left; cursor: pointer;
+  border: 1.5px solid var(--stage-rule); border-radius: var(--r2); color: var(--stage-ink);
+  background: color-mix(in srgb, var(--stage-ink) 5%, transparent); box-shadow: inset 0 3px 0 var(--a-c, var(--stage-rule));
+}
+.a-ans[data-ans="easy"] { --a-c: var(--good); }
+.a-ans[data-ans="work"] { --a-c: var(--hit); }
+.a-ans[data-ans="fast"] { --a-c: var(--root); }
+.a-ans:hover { border-color: var(--stage-ink); background: color-mix(in srgb, var(--stage-ink) 10%, transparent); }
+.a-ans b { font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 24px; line-height: 1.05; }
+.a-ans span { font-size: 13.5px; line-height: 1.3; opacity: 0.78; }
+.ask .r-facts { max-width: 46ch; }
+.ask[data-view="slower"] .r-facts { margin-top: 2px; }
+/* a star earned while playing: a moment on the stage, the music goes on */
+.star-pop[hidden] { display: none; }
+.star-pop {
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 6; pointer-events: none;
+  display: flex; align-items: center; gap: 8px; padding: 7px 16px 7px 12px; border-radius: var(--pill); white-space: nowrap;
+  background: var(--hit); color: var(--on-hit); font-family: var(--font-display); font-stretch: 80%; font-weight: 800; font-size: 17px; box-shadow: var(--lift);
+}
+.star-pop .stars { font-size: 13px; }
+.star-pop .star path { fill: none; stroke: currentColor; stroke-width: 1.6; opacity: 0.6; }
+.star-pop .star.on path { fill: currentColor; opacity: 1; }
+body.result-on .star-pop { display: none; }
+/* the brief and the question take the stage's place, at their own height, so nothing in them is cut off */
+body.brief-on .stage, body.ask-on .stage { display: none; }
+body.brief-on .stage-wrap, body.ask-on .stage-wrap { min-height: 0; }
+.result.brief, .result.ask { position: relative; inset: auto; min-height: 330px; }
+@media (max-height: 520px), (max-width: 599px) { .result.brief, .result.ask { min-height: 0; } }
+body.brief-on .lesson { display: none; } /* the brief says all of it; give it the room */
+@media (prefers-reduced-motion: no-preference) {
+  .star-pop.in { animation: pop-in 2600ms ease-out both; }
+  @keyframes pop-in { 0% { opacity: 0; transform: translate(-50%, -8px) scale(0.9); } 8% { opacity: 1; transform: translate(-50%, 0) scale(1); } 85% { opacity: 1; } 100% { opacity: 0; } }
+}
+/* practice: the lesson card carries its three controls */
+.mark-t .mk { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid currentColor; flex: none; }
+.mark-t[aria-pressed="true"] { border-color: var(--root); }
+.mark-t[aria-pressed="true"] .mk { background: var(--root); border-color: var(--root); }
+.lesson.practising { box-shadow: inset 4px 0 0 var(--root); }
+/* a step marked for more practice, on the path */
+.node { position: relative; }
+.node.more::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--root); }
+.st-more { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 4px; margin-right: 4px; border-radius: var(--pill); background: var(--root); color: var(--on-root); font-size: 11px; font-weight: 700; }
+@media (max-width: 599px) {
+  .a-answers { grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 12px; }
+  .a-ans { flex-direction: row; align-items: baseline; justify-content: space-between; gap: 12px; min-height: 54px; padding: 10px 14px; box-shadow: inset 3px 0 0 var(--a-c); }
+  .a-ans b { font-size: 21px; flex: none; }
+  .a-ans span { text-align: right; font-size: 13px; }
+  .t-num { font-size: 42px; }
+  .a-pick .t-num { font-size: 56px; }
+  body.ask-on .lesson { display: none; }
+  .b-tl { font-size: 14px; }
+}
+@media (max-height: 520px) {
+  .a-answers { margin-top: 8px; }
+  .a-ans { min-height: 52px; padding: 8px 12px; }
+  .a-ans b { font-size: 20px; }
+  .a-ans { justify-content: center; gap: 2px; }
+  .a-ans span { font-size: 12.5px; }
+  .b-tempo { margin-top: 4px; }
+  .b-tnote { display: none; }
+  .t-num { font-size: 38px; }
+  .a-pick { margin-top: 4px; }
+  .a-pick .t-num { font-size: 44px; }
+  body.ask-on .lesson { display: none; }
+}
+
 /* test mode is switched off for now: its controls and mentions stay in the page but are not shown */
 body:not(.has-test) [data-test-mode] { display: none !important; }
 </style>
@@ -1002,8 +1087,10 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
       <span class="cs-status" id="cs-status" role="status"></span>
     </div>
     <div class="cs-btns">
-      <button type="button" id="cs-prove" class="btn" title="Mark this step as known and go to the next one">I know this, skip it</button>
       <button type="button" id="cs-next" class="btn ghost">Next step</button>
+      <button type="button" id="cs-slower" class="btn ghost" hidden>Slower</button>
+      <button type="button" id="cs-mark" class="btn ghost mark-t" aria-pressed="false" hidden><span class="mk" aria-hidden="true"></span><span id="cs-mark-t"></span></button>
+      <button type="button" id="cs-prove" class="btn" title="Mark this step as known and go to the next one">I know this, skip it</button>
       <button type="button" id="cs-setstop" class="btn ghost" hidden>Stop the set</button>
       <button type="button" id="cs-expand" class="btn ghost">Open in the full tool</button>
       <button type="button" id="cs-leave" class="btn ghost">Leave the course</button>
@@ -1039,12 +1126,40 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
     <h3 class="r-head" id="b-head"></h3>
     <p class="r-facts" id="b-tip"></p>
     <ul class="b-list" id="b-list"></ul>
+    <div class="b-tempo" role="group" aria-labelledby="b-tl">
+      <span class="b-tl" id="b-tl">First pass at</span>
+      <button type="button" class="t-step" id="b-down" aria-label="Slower first pass">&minus;</button>
+      <output class="t-num" id="b-bpm" aria-live="polite"></output><span class="t-unit">bpm</span>
+      <button type="button" class="t-step" id="b-up" aria-label="Faster first pass">+</button>
+    </div>
+    <p class="b-tnote" id="b-tnote"></p>
     <div class="r-btns">
       <button type="button" class="r-next" id="b-start">Start</button>
-      <button type="button" class="btn ghost" id="b-skip">I know this<span class="wide">, skip it</span></button>
+      <button type="button" class="btn ghost" id="b-skip"><span>I know this<span class="wide">, skip it</span></span></button>
     </div>
     <p class="b-count" id="b-count" hidden></p>
   </section>
+  <section class="result ask" id="ask" aria-labelledby="a-head" hidden>
+    <p class="b-where" id="a-where"></p>
+    <h3 class="r-head" id="a-head">How was that?</h3>
+    <div class="a-answers" id="a-answers" role="group" aria-labelledby="a-head">
+      <button type="button" class="a-ans" data-ans="easy"><b>Easy</b><span></span></button>
+      <button type="button" class="a-ans" data-ans="work"><b>Needs work</b><span></span></button>
+      <button type="button" class="a-ans" data-ans="fast"><b>Too fast</b><span></span></button>
+    </div>
+    <div class="b-tempo a-pick" id="a-pick" role="group" aria-label="Practice tempo" hidden>
+      <button type="button" class="t-step" id="a-down" aria-label="Slower">&minus;</button>
+      <output class="t-num" id="a-bpm" aria-live="polite"></output><span class="t-unit">bpm</span>
+      <button type="button" class="t-step" id="a-up" aria-label="Faster">+</button>
+    </div>
+    <p class="r-facts" id="a-facts" hidden></p>
+    <div class="r-btns" id="a-btns" hidden>
+      <button type="button" class="r-next" id="a-main"></button>
+      <button type="button" class="btn ghost" id="a-alt"></button>
+    </div>
+    <div class="r-count" id="a-count" hidden><span id="a-count-t"></span><span class="r-count-bar"><i></i></span></div>
+  </section>
+  <div class="star-pop" id="star-pop" role="status" hidden></div>
   <section class="result" id="result" aria-live="polite" aria-labelledby="r-head" hidden>
     <div class="r-stars" id="r-stars" role="img"></div>
     <h3 class="r-head" id="r-head"></h3>
@@ -1055,9 +1170,7 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
     <div class="r-btns">
       <button type="button" class="r-next" id="r-next">Next</button>
       <button type="button" class="btn ghost" id="r-again"></button>
-      <button type="button" class="btn ghost" id="r-alt"></button>
     </div>
-    <div class="r-count" id="r-count" hidden><span id="r-count-t"></span><span class="r-count-bar"><i></i></span></div>
   </section>
   </div>
 
