@@ -90,8 +90,11 @@ with sync_playwright() as p:
 
     # ---------- the course page at each size: placement, the path, the brief, the first pass, the question, the stepper,
     # practice and the test out's result card
-    ONSCREEN = """(sel) => { const e = document.querySelector(sel); if (!e) return 'missing'; const r = e.getBoundingClientRect(), t = document.getElementById('transport').getBoundingClientRect();
-      return r.top >= 0 && r.bottom <= t.top + 1 && r.height > 0; }"""
+    # the floor of the usable window: the top of the transport, or the window's own bottom where the transport is away
+    # (the course path, the brief and the question have no transport)
+    FLOOR = "(() => { const t = document.getElementById('transport').getBoundingClientRect(); return t.height ? t.top + 1 : innerHeight + 0.5; })()"
+    ONSCREEN = """(sel) => { const e = document.querySelector(sel); if (!e) return 'missing'; const r = e.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= FLOOR && r.height > 0; }""".replace('FLOOR', FLOOR)
     ALL_ON = "(sel) => [...document.querySelectorAll(sel)].filter((e) => e.offsetParent).map((e) => e.id || e.dataset.ans || e.textContent.trim())"
     for name, w, h, touch in SIZES:
         ctx = b.new_context(viewport={'width': w, 'height': h}, has_touch=touch, is_mobile=touch and w < 600)
@@ -101,17 +104,24 @@ with sync_playwright() as p:
         coarse = pg.evaluate("matchMedia('(pointer: coarse)').matches")
         def floor(tag):
             t = pg.evaluate(SMALL)
-            print(f'   {tag:9}: sideways', pg.evaluate('document.documentElement.scrollWidth > innerWidth'), '| play reachable', pg.evaluate(PLAY), '| under 40 px:', t['small'] if coarse else '(not touch)')
+            bar = pg.is_visible('#transport')
+            side = pg.evaluate('document.documentElement.scrollWidth > innerWidth'); play = pg.evaluate(PLAY) if bar else None
+            print(f'   {tag:9}: sideways', side, '| play reachable', play if bar else 'no transport here', '| under 40 px:', t['small'] if coarse else '(not touch)')
+            if side or play is False or (coarse and t['small']): errors.append('%s %s: sideways %s, play %s, small %s' % (name, tag, side, play, t['small']))
+            if bar != (tag in ('pass', 'practice', 'result')): errors.append('%s %s: transport shown %s' % (name, tag, bar))
         def onscreen(sel):
             ids = pg.evaluate(ALL_ON, sel)
-            off = [i for i, x in enumerate(pg.locator(sel).all()) if x.is_visible() and not pg.evaluate("(e) => { const r = e.getBoundingClientRect(), t = document.getElementById('transport').getBoundingClientRect(); return r.top >= 0 && r.bottom <= t.top + 1; }", x.element_handle())]
-            return '%d on screen%s' % (len(ids) - len(off), '' if not off else ', OFF SCREEN: %s' % [ids[i] for i in off])
+            shown = [x for x in pg.locator(sel).all() if x.is_visible()]
+            off = [ids[i] for i, x in enumerate(shown) if not pg.evaluate("(e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= FLOOR; }".replace('FLOOR', FLOOR), x.element_handle())]
+            if off or not shown: errors.append('%s: %s off screen or missing: %s' % (name, sel, off))
+            return '%d on screen%s' % (len(shown) - len(off), '' if not off else ', OFF SCREEN: %s' % off)
         print(f'course {name} {w}x{h}:')
         floor('doors')
         print('              doors on screen', all(pg.evaluate(ONSCREEN, '.door[data-place="%s"]' % d) for d in ['new', 'arps', 'tunes']))
         pg.click('[data-place="new"]'); pg.wait_for_timeout(300)
         floor('path')
-        print('              ring', pg.evaluate(ONSCREEN, '#g-ring'), '| set button', pg.evaluate(ONSCREEN, '#set-go'), '| next station', pg.evaluate(ONSCREEN, '.stn.next .station'))
+        print('              ring', pg.evaluate(ONSCREEN, '#g-ring'), "| today's set hidden before the first step", pg.is_hidden('#set-go'), '| next station', pg.evaluate(ONSCREEN, '.stn.next .station'),
+              '| Start', pg.evaluate(ONSCREEN, '.d-btns [data-act="start"]'), '| path hidden parts:', 'targets' if pg.locator('.targets').count() else 'none')
         pg.click('#g-ring'); pg.wait_for_timeout(150); op = pg.is_visible('#pop-goal'); ins = pg.evaluate(INSIDE, 'pop-goal')
         pg.keyboard.press('Escape'); pg.wait_for_timeout(60); esc = pg.is_hidden('#pop-goal'); foc = pg.evaluate(ACTIVE)
         pg.click('#g-ring'); pg.wait_for_timeout(100); pg.mouse.click(w - 3, h // 2); pg.wait_for_timeout(60)
@@ -132,8 +142,9 @@ with sync_playwright() as p:
         pg.click('[data-ans="fast"]') if pg.is_visible('[data-ans="fast"]') else None
         pg.click('#a-main'); pg.wait_for_timeout(600)
         floor('practice')
-        print('              practice controls:', onscreen('#cs-next, #cs-slower, #cs-mark'))
+        print('              practice controls:', onscreen('#cs-next, #cs-slower, #cs-mark, #cs-leave'), '| path away in a lesson', pg.is_hidden('#path'), '| Reach and labels away', pg.is_hidden('.stage-tools .seg') and pg.is_hidden('.stage-tools .chip'))
         pg.click('#stop'); pg.wait_for_timeout(200); pg.click('#cs-leave'); pg.wait_for_timeout(200)
+        print('              back on the path:', pg.is_visible('#path'), "| today's set", pg.evaluate(ONSCREEN, '#set-go'), '| transport away', pg.is_hidden('#transport'))
         pg.click('.stn.open [data-act="test"]'); pg.wait_for_timeout(400)
         for _ in range(120):
             if pg.is_visible('#result'): break

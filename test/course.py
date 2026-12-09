@@ -1,7 +1,9 @@
-"""The course as an adaptive game: the brief's tempo, the first pass, the question and its three answers, "Again, faster",
-the slower-tempo stepper, practice (rising, Slower, Move on, the mark), stars by tempo held, the doors' base tempos,
-today's set (the question timing out, and each answer), old saved progress, a reload in the middle of practice,
-"I know this", test out, the ring and the streak, and test mode. Takes about five minutes."""
+"""The course: its shape (five chapters, every step opens and plays in the right frets and key), the doors, the brief's
+tempo, the first pass, the question and its three answers, "Again, faster", the slower-tempo stepper, practice (rising,
+Slower, Move on, the mark), stars by tempo held, steps that set the position or the key, today's set (the question
+timing out, and each answer), progress from before the course was rebuilt starting over, a reload in the middle of
+practice, "I know this", test out, Reset progress, the ring and the streak, and test mode. Takes about six minutes.
+The course page shows the path or a lesson, never both: to_path() goes back to the path."""
 import json
 import _env
 from _env import check, close, fill
@@ -80,9 +82,17 @@ def to_tempo(pg, bpm):
         pg.click(btn)
 
 
+def to_path(pg):
+    """Back to the path from a lesson, the brief or the question: Course in the top bar."""
+    if not pg.is_visible('#path'):
+        pg.click('.views a[data-view="course"]'); pg.wait_for_timeout(250)
+    if not pg.is_visible('#path'): errors.append('the path did not come back')
+
+
 def open_step(pg, sid):
+    to_path(pg)
     unit = sid.split('/')[0]
-    pg.evaluate("u => { const h = [...document.querySelectorAll('.chap-h')]; h.forEach(x => { if (x.getAttribute('aria-expanded') !== 'true') x.click(); }); }", unit)
+    pg.evaluate("for (let i = 0; i < 9; i++) { const x = document.querySelector('.chap-h[aria-expanded=false]'); if (!x) break; x.click(); }")  # each press redraws the path, so look again every time
     pg.wait_for_timeout(100)
     if not pg.locator('.stn.open .station[data-unit="%s"]' % unit).count():
         pg.click('.station[data-unit="%s"]' % unit); pg.wait_for_timeout(150)
@@ -93,6 +103,46 @@ def open_step(pg, sid):
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=_env.CHROME, args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
 
+    # ---------- the shape of the course: every step opens with notes inside its frets, in its key
+    pg = page(b)
+    shape = pg.evaluate("""() => { const out = { chapters: [], steps: window.__ctSteps().length, bad: [] };
+      for (const id of window.__ctSteps()) { const r = window.__ctProbe(id);
+        if (r.notes < r.bars || r.frets[0] < r.pos - 1 || r.frets[1] > r.pos + 5) out.bad.push([id, r.notes, r.frets, r.pos]);
+        if (/^(pos|keys)-/.test(id)) (out.neck = out.neck || []).push(id.split('/')[1] + ' ' + r.key + ' pos ' + r.pos + ' frets ' + r.frets.join('-')); }
+      return out; }""")
+    print('course shape  :', shape['steps'], 'steps | steps without notes or outside their frets:', shape['bad'])
+    print('  up the neck :', ' | '.join(shape['neck'][:8]))
+    print('  every key   :', ' | '.join(x.split(' pos')[0] for x in shape['neck'][16:27]))
+    if shape['steps'] != 191 or shape['bad']: errors.append('course shape: %s' % shape['bad'])
+    pg.context.close()
+    pg = page(b)
+    pg.click('[data-place="new"]'); pg.wait_for_timeout(300)
+    pg.evaluate("for (let i = 0; i < 9; i++) { const x = document.querySelector('.chap-h[aria-expanded=false]'); if (!x) break; x.click(); }"); pg.wait_for_timeout(200)
+    for ch in pg.locator('.chap').all():
+        print('  chapter     :', ch.locator('.chap-t').inner_text(), '|', ', '.join('%s' % t for t in ch.locator('.station .st-t').all_inner_texts()).replace('\n', ' '))
+    print('  path shows  : star targets', pg.locator('.targets').count(), "| today's set before any step", pg.is_visible('#set-go'), '| transport', pg.is_visible('#transport'), '| lesson', pg.is_visible('#course-strip'))
+    pg.context.close()
+
+    # ---------- a step that sets the position, one that sets the key, and both given back afterwards
+    pg = page(b, "window.__ctPassBars = 2")
+    pg.click('[data-place="new"]'); pg.wait_for_timeout(300); no_countin(pg)
+    where = lambda: '%s, %s, %s' % (pg.inner_text('#pos-out'), pg.inner_text('#pos-frets'), pg.evaluate("document.getElementById('key-name').textContent"))
+    pg.click('.views a[data-view="practice"]'); pg.wait_for_timeout(200); pg.click('#pos-down'); pg.click('#pos-down'); own = where()
+    pg.click('.views a[data-view="course"]'); pg.wait_for_timeout(200)
+    open_step(pg, 'pos-251/connect-p10')
+    print('position step :', pg.inner_text('#b-head'), '|', where(), '| brief rows', [x.replace('\n', ': ') for x in pg.locator('#b-list li').all_inner_texts()])
+    open_step(pg, 'keys-m251/key-3')
+    print('key step      :', pg.inner_text('#b-head'), '|', where(), '| brief rows', [x.replace('\n', ': ')[:60] for x in pg.locator('#b-list li').all_inner_texts()])
+    pg.click('#b-start'); wait_ask(pg, 20); pg.click('[data-ans="easy"]'); pg.wait_for_timeout(200); pg.click('#a-main'); pg.wait_for_timeout(300)
+    print('  next step   :', pg.inner_text('#b-head'), '|', where())
+    open_step(pg, 'm251/arp')
+    print('  plain step  :', pg.inner_text('#b-head'), '|', where(), '| the same as before the two steps', where().split(', ')[0] == own.split(', ')[0])
+    if where().split(', ')[0] != own.split(', ')[0] or 'C minor' not in where(): errors.append('position or key not given back: ' + where())
+    open_step(pg, 'pos-251/arp-p12'); to_path(pg); pg.click('.views a[data-view="practice"]'); pg.wait_for_timeout(200)
+    print('  left from a position step:', where())
+    if where().split(', ')[0] != own.split(', ')[0]: errors.append('position not given back on leaving')
+    pg.context.close()
+
     # ---------- the doors seed the base tempos
     for door in ['new', 'arps', 'tunes']:
         pg = page(b)
@@ -101,6 +151,10 @@ with sync_playwright() as p:
         print('door %-6s   : base tempos half %d, quarter %d, 8ths %d, triplets %d | next up %s' % (door, bs['half'], bs['quarter'], bs['eighth'], bs['triplet'], pg.inner_text('.stn.next .st-t').replace('\n', ' ')))
         pg.click('.stn.open [data-act="start"]'); pg.wait_for_timeout(400)
         print('               first step brief:', pg.inner_text('#b-head'), '|', pg.inner_text('.b-tempo').replace('\n', ' '), '|', pg.inner_text('#b-tnote'))
+        if door == 'arps':  # the last step of the major 2-5-1 moves on past the skipped half-diminished chord
+            open_step(pg, '251/scale-connect'); pg.click('#b-skip'); pg.wait_for_timeout(300)
+            print('               after the last 2-5-1 step:', pg.inner_text('#b-where'), '(the skipped single chord is passed over)')
+            if 'Minor 2-5-1' not in pg.inner_text('#b-where'): errors.append('next step walked into a skipped unit')
         pg.context.close()
 
     # ---------- a new player: the brief, a real first pass on a drill, the question, each answer
@@ -216,13 +270,14 @@ with sync_playwright() as p:
 
     # Test out a unit: as before, its hardest step at the two-star tempo
     pg.click('#b-start'); pg.wait_for_timeout(200); pg.click('#stop')
+    to_path(pg)
     pg.click('.station[data-unit="min"]'); pg.wait_for_timeout(200)
     pts = course(pg)['pts']
     pg.click('.stn.open [data-act="test"]'); pg.wait_for_timeout(400)
     print('test out      :', pg.inner_text('#cs-title'), '| tempo', pg.input_value('#tempo-num'), '|', pg.inner_text('#cs-status'))
     print('  card shown  :', wait_result(pg, 20), '|', pg.inner_text('#result').replace('\n', ' / '), '| buttons', pg.locator('#result button:visible').all_inner_texts())
     done = course(pg)['done']
-    print('               min steps with a star:', sum(1 for k, v in done.items() if k.startswith('min/') and v['stars'] >= 1), 'of 11 | points', pts, 'to', course(pg)['pts'])
+    print('               min steps with a star:', sum(1 for k, v in done.items() if k.startswith('min/') and v['stars'] >= 1), 'of', pg.evaluate("window.__ctSteps().filter((x) => x.indexOf('min/') === 0).length"), '| points', pts, 'to', course(pg)['pts'])
     pg.click('#r-next'); pg.wait_for_timeout(400)
     print('  next unit   : brief', pg.is_visible('#brief'), pg.inner_text('#b-where'))
     pg.context.close()
@@ -244,7 +299,7 @@ with sync_playwright() as p:
     pg.context.close()
 
     # ---------- today's set: each item one first pass, the question with a countdown, no practice inside
-    saved = {'course': {'v': 2, 'place': 'new', 'goal': 5, 'done': {
+    saved = {'course': {'v': 3, 'place': 'new', 'goal': 5, 'done': {
         'maj/root': {'n': 3, 'bpm': 140, 'at': 1767225600000, 'stars': 2}, 'maj/3rd': {'n': 1, 'bpm': 92, 'at': 1772323200000, 'stars': 1},
         'maj/5th': {'n': 1, 'bpm': 0, 'at': 1772409600000, 'stars': 0}, 'maj/7th': {'n': 2, 'bpm': 120, 'at': 1772409600000, 'stars': 1, 'more': True}}}}
     pg = page(b, "window.__ctToday = '2026-03-03'; window.__ctPassBars = 4", saved)
@@ -279,22 +334,33 @@ with sync_playwright() as p:
     print('  back        : path shown', pg.is_visible('#path'), '|', hdr(pg))
     # Play during the question in a set moves on
     pg.click('#set-go'); pg.wait_for_timeout(300); pg.click('#b-start'); wait_ask(pg, 30)
-    first = pg.inner_text('#cs-title'); pg.click('#play'); pg.wait_for_timeout(400)
-    print('  Play at the question: from', first, 'to', pg.inner_text('#b-head') if pg.is_visible('#brief') else '?')
-    pg.click('#cs-setstop'); pg.wait_for_timeout(200)
+    first = pg.inner_text('#cs-title'); pg.keyboard.press('Space'); pg.wait_for_timeout(400)
+    print('  Space at the question: from', first, 'to', pg.inner_text('#b-head') if pg.is_visible('#brief') else '?', '| transport under the question or the brief', pg.is_visible('#transport'))
+    pg.click('#b-back'); pg.wait_for_timeout(300)
+    print('  back from a set brief: path', pg.is_visible('#path'), '|', pg.inner_text('#set-go'))
+    # Reset progress: two presses, then a clean slate with the doors
+    pg.click('#course-reset'); pg.wait_for_timeout(100); armed = pg.inner_text('#course-reset'); pg.click('#course-reset'); pg.wait_for_timeout(300)
+    c = course(pg)
+    print('Reset progress:', armed, '| doors', pg.is_visible('#doors'), '| done', len(c['done']), '| points', c['pts'], '| streak', c['streak']['n'], '| place', c['place'])
+    if c['done'] or c['pts'] or not pg.is_visible('#doors'): errors.append('reset left progress behind')
     pg.context.close()
 
-    # ---------- old saved progress: stars from the old format, known steps, placement, points, streak, no base tempos
-    old = {'course': {'cur': None, 'done': {'maj/root': {'n': 2, 'bpm': 96, 'at': 1}, 'maj/scale': {'n': 1, 'bpm': 62, 'at': 1}, '251/arp-connect': {'n': 1, 'bpm': 100, 'at': 1}, 'tune-so-what/enclosure': {'n': 1, 'bpm': 120, 'at': 1}}}}
-    pg = page(b, '', old)
-    print('old progress  : doors', pg.is_visible('#doors'), '|', rec(pg, 'maj/root'), '|', rec(pg, 'maj/scale'), '|', rec(pg, '251/arp-connect'), '|', rec(pg, 'tune-so-what/enclosure'), '|', hdr(pg), '| base', base(pg))
-    pg.context.close()
+    # ---------- progress from before the course was rebuilt starts over; everything else that was saved stays
+    old = {'course': {'cur': None, 'done': {'maj/root': {'n': 2, 'bpm': 96, 'at': 1}, 'maj/scale': {'n': 1, 'bpm': 62, 'at': 1}}}, 'tempo': 77, 'songId': 'solar'}
     v2 = {'course': {'v': 2, 'place': 'arps', 'pts': 340, 'skip': {'maj': True, 'min': True, 'dom': True, 'hdim': True}, 'streak': {'n': 3, 'last': '2026-03-02'},
                      'days': {'2026-03-02': 400}, 'goal': 5, 'cur': '251/arp', 'done': {'251/root': {'n': 1, 'bpm': 70, 'at': 1, 'stars': 1}, '251/3rd': {'n': 0, 'bpm': 0, 'at': 1, 'stars': 0, 'known': True}}},
-          'tempo': 77, 'songId': 'drill-251'}
-    pg = page(b, "window.__ctToday = '2026-03-03'", v2)
-    pg.click('.views a[data-view="practice"]'); pg.wait_for_timeout(200); pg.click('.views a[data-view="course"]'); pg.wait_for_timeout(300)
-    print('saved v2      :', rec(pg, '251/root'), '|', rec(pg, '251/3rd'), '| place', course(pg)['place'], '|', hdr(pg), '| base', base(pg), '| open step', pg.inner_text('#cs-title'), 'tempo', pg.input_value('#tempo-num'), '|', pg.inner_text('#cs-status'))
+          'tempo': 77, 'songId': 'solar'}
+    for name, sv in [('no version', old), ('version 2', v2)]:
+        pg = page(b, "window.__ctToday = '2026-03-03'", sv)
+        c = course(pg)
+        pg.click('.views a[data-view="practice"]'); pg.wait_for_timeout(200)
+        print('saved, %-10s: doors %s | done %d | points %d | streak %d | open step %s | kept: tune %s at %s bpm' % (name, c['place'] is None, len(c['done']), c['pts'], c['streak']['n'], c['cur'], pg.inner_text('#tune-name'), pg.input_value('#tempo-num')))
+        if c['done'] or c['pts'] or c['place'] or c['cur'] or pg.input_value('#tempo-num') != '77': errors.append('old progress not cleared cleanly: ' + name)
+        pg.context.close()
+    v3 = json.loads(json.dumps(v2)); v3['course']['v'] = 3; v3['songId'] = 'drill-251'
+    pg = page(b, "window.__ctToday = '2026-03-03'", v3)
+    print('saved, version 3:', rec(pg, '251/root'), '|', rec(pg, '251/3rd'), '| place', course(pg)['place'], '|', hdr(pg), '| open step', pg.inner_text('#cs-title'), 'tempo', pg.input_value('#tempo-num'), '|', pg.inner_text('#cs-status'),
+          '| lesson shown, path away', pg.is_visible('#course-strip') and not pg.is_visible('#path'))
     pg.context.close()
 
     # ---------- the ring and the streak across days, with practice time sped up 120 times
@@ -322,6 +388,7 @@ with sync_playwright() as p:
         pg.click('.stn.open [data-act="test"]'); pg.wait_for_timeout(300)
         print('test mode, %s, test out: %s' % (name, pg.inner_text('#cs-status')))
         print('  card shown  :', wait_result(pg, 20), '|', pg.inner_text('#result').replace('\n', ' / '))
+        to_path(pg)
         pg.click('.stn.open [data-act="start"]'); pg.wait_for_timeout(300); to_tempo(pg, 999); pg.click('#b-start')
         print('  first pass at 180: question', wait_ask(pg, 25), '|', ask(pg), '|', rec(pg, course(pg)['cur']))
         pg.context.close()

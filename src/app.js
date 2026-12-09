@@ -641,6 +641,11 @@
 
   /* ---------- drawing: fretboard ---------- */
 
+  const FBW = { drawn: 0, last: 0 }; // the width the fretboard was last drawn for (0: out of sight), and the last width seen
+  function fbCheck() {
+    const w = Math.round($('fb').parentNode.clientWidth);
+    if (w && w !== FBW.drawn && M.an) relayout();
+  }
   function drawFretboard() {
     const svg = $('fb');
     svg.textContent = '';
@@ -648,7 +653,12 @@
     const first = lo === 0 ? 0 : Math.max(1, lo - 1), last = hi + 1;
     const n = last - first + 1;
     // Match the drawing width to the space it gets, so dots stay finger-sized on a phone.
-    const W = clamp(Math.round(svg.parentNode.clientWidth) || 760, 400, 760);
+    // Drawn out of sight (under the brief or the question, or on the course path) there is no width to read: use the
+    // last one seen, and fbCheck() redraws when the board comes back at a different width.
+    const seen = Math.round(svg.parentNode.clientWidth);
+    FBW.drawn = seen;
+    if (seen) FBW.last = seen;
+    const W = clamp(seen || FBW.last || 760, 400, 760);
     const H = 236, L = 40, R = 12, T = 24, B = 40;
     const cw = (W - L - R) / n, gap = (H - T - B) / 5;
     const x = (f) => L + (f - first + 0.5) * cw;
@@ -1539,69 +1549,116 @@
   /* ---------- course: a graded path, one minute a step, progress kept ---------- */
 
   const PAT0 = { material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'quarter', swing: false, approach: 'none', domRule: 'chart' };
-  // [id, title, what to do, pattern settings that differ from PAT0]
+  // [id, title, what to do and why, pattern settings that differ from PAT0]
   const CHORD_STEPS = [
-    ['root', 'Play the root', 'Find every root in this position. Two notes to the bar.', { material: 'tone', startTone: 0, subdiv: 'half' }],
-    ['3rd', 'Play the 3rd', 'Only the 3rd. It is the note that says major or minor.', { material: 'tone', startTone: 1, subdiv: 'half' }],
-    ['5th', 'Play the 5th', 'Only the 5th.', { material: 'tone', startTone: 2, subdiv: 'half' }],
-    ['7th', 'Play the 7th', 'Only the 7th. With the 3rd it gives the chord its colour.', { material: 'tone', startTone: 3, subdiv: 'half' }],
-    ['triad', 'Play the triad', 'Root, 3rd, 5th, up from the root in quarter notes.', { material: 'triad' }],
-    ['arp', 'Play the arpeggio', 'Root, 3rd, 5th, 7th, up from the root.', {}],
-    ['scale', 'Play the scale', 'The scale that fits the chord, up from the root in 8ths.', { material: 'scale', subdiv: 'eighth' }],
-    ['arp-down', 'Arpeggio, descending', 'The same arpeggio from the highest root down.', { dir: -1 }],
-    ['arp-3', 'Arpeggio from the 3rd', 'Start on the 3rd and go up.', { startTone: 1 }],
-    ['arp-5', 'Arpeggio from the 5th', 'Start on the 5th and go up.', { startTone: 2 }],
-    ['arp-7', 'Arpeggio from the 7th', 'Start on the 7th and go up.', { startTone: 3 }],
+    ['root', 'Play the root', 'Find every root inside these frets, low to high. The root is home: every other note is heard against it.', { material: 'tone', startTone: 0, subdiv: 'half' }],
+    ['3rd', 'Play the 3rd', 'Only the 3rd. It is the note that makes a chord major or minor, so it is the first one to aim for.', { material: 'tone', startTone: 1, subdiv: 'half' }],
+    ['5th', 'Play the 5th', 'Only the 5th. It adds weight to the root and little colour of its own.', { material: 'tone', startTone: 2, subdiv: 'half' }],
+    ['7th', 'Play the 7th', 'Only the 7th. With the 3rd it tells the ear which kind of chord this is.', { material: 'tone', startTone: 3, subdiv: 'half' }],
+    ['triad', 'Play the triad', 'Root, 3rd and 5th in quarter notes, up from the lowest root. Say the numbers as you play them.', { material: 'triad' }],
+    ['arp', 'Play the arpeggio', 'Root, 3rd, 5th, 7th: the whole chord, one note at a time. Everything after this is built from it.', {}],
+    ['scale', 'Play the scale', 'The scale that fits the chord, in 8ths. The arpeggio you just played is every other note of it.', { material: 'scale', subdiv: 'eighth' }],
+    ['arp-down', 'Arpeggio, descending', 'The same four notes from the highest root down. Most players know their shapes far better going up.', { dir: -1 }],
+    ['arp-3', 'Arpeggio from the 3rd', 'Start on the 3rd and go up. Starting off the root is what turns a shape into a melody.', { startTone: 1 }],
+    ['arp-5', 'Arpeggio from the 5th', 'Start on the 5th and go up. The same shape, entered from the middle.', { startTone: 2 }],
+    ['arp-7', 'Arpeggio from the 7th', 'Start on the 7th and go up. The root is the very next note, one step away.', { startTone: 3 }],
   ];
   const CONNECT_STEPS = [
-    ['arp-connect', 'Connect the arpeggios', 'Keep going up; at each change take the nearest note of the new chord, and turn at the edge of the position.', { mode: 'connect', subdiv: 'eighth' }],
-    ['scale-connect', 'Connect the scales', 'One unbroken line of scale notes through the changes.', { material: 'scale', mode: 'connect', subdiv: 'eighth' }],
+    ['arp-connect', 'Connect the arpeggios', 'No restarts: keep going up, take the nearest note of the new chord at each change, and turn at the edge of the position. This is what playing through changes means.', { mode: 'connect', subdiv: 'eighth' }],
+    ['scale-connect', 'Connect the scales', 'One unbroken line of scale notes through the changes, turning at the edge of the position.', { material: 'scale', mode: 'connect', subdiv: 'eighth' }],
   ];
   const LEAD_STEPS = [
-    ['below', 'Half step below each note', 'Arpeggio in 8ths: a chord tone, then the half step below the next one.', { subdiv: 'eighth', approach: 'below' }],
-    ['enclosure', 'Enclosures', 'Triplets: a chord tone, the scale step above the next one, then the half step below it.', { subdiv: 'triplet', approach: 'enclosure' }],
+    ['below', 'Half step below each note', 'Arpeggio in 8ths, with the note a half step below slipped in before each chord tone. The outside note leans into the chord tone after it.', { subdiv: 'eighth', approach: 'below' }],
+    ['enclosure', 'Enclosures', 'Triplets: each chord tone is circled first, from the scale step above it and then the half step below it.', { subdiv: 'triplet', approach: 'enclosure' }],
   ];
+  // The same steps say something different once the chords move.
+  const CADENCE_TIPS = {
+    root: 'The three roots are the bass line of the cadence. Hear the pull from each one to the next.',
+    '3rd': 'Only the 3rds. One note a chord is enough to hear the changes go by.',
+    '7th': 'Only the 7ths. Each one falls a step to the 3rd of the next chord: that move is the sound of a 2-5-1.',
+    arp: 'Each chord\'s arpeggio up from its root. Look a bar ahead: know where the next root is before you need it.',
+    'arp-down': 'Each arpeggio from its highest root down.',
+    'arp-3': 'Each arpeggio from its 3rd. Lines through changes usually start here, not on the root.',
+    'arp-5': 'Each arpeggio from its 5th.',
+    'arp-7': 'Each arpeggio from its 7th, with the root right after it.',
+  };
+  const TUNE_TIPS = {
+    root: 'The roots through the whole form. Learn where the tune goes before you decorate it.',
+    '3rd': 'The 3rds through the form: the harmony of the tune in a single line.',
+    '7th': 'The 7ths through the form. At each 2-5 hear the 7th fall to the next chord\'s 3rd.',
+    arp: 'Every chord\'s arpeggio up from its root, in quarter notes.',
+    'arp-connect': 'One line of arpeggio notes through the whole form: the nearest note of each new chord, turning at the edge of the position.',
+    'scale-connect': 'One line of scale notes through the whole form.',
+  };
+  const POSITIONS = [2, 7, 10, 12];             // the other four places the 2-5-1 in C sits; the course starts in position V
+  const KEYS = [5, 10, 3, 8, 1, 6, 11, 4, 9, 2, 7]; // semitones up from C, round the cycle of fourths
   const COURSE = (() => {
     const units = [];
     const unit = (id, title, song, steps) => units.push({ id, title, steps: steps.map(([sid, t, tip, set, extra]) =>
       Object.assign({ id: id + '/' + sid, title: t, tip, song, set: Object.assign({}, PAT0, set) }, extra)) });
-    const only = (ids) => CHORD_STEPS.filter((x) => ids.includes(x[0]));
+    const only = (ids, tips) => ids.map((id) => CHORD_STEPS.concat(CONNECT_STEPS, LEAD_STEPS).find((x) => x[0] === id))
+      .map((x) => (tips && tips[x[0]] ? [x[0], x[1], tips[x[0]], x[3]] : x));
+    const one = ['3rd', '7th', 'triad', 'arp', 'scale', 'arp-down', 'arp-3', 'arp-5', 'arp-7']; // after the first chord, the root and 5th come with the triad
+    const cadence = ['root', '3rd', '7th', 'arp', 'arp-down', 'arp-3', 'arp-5', 'arp-7', 'scale', 'arp-connect', 'scale-connect'];
     unit('maj', 'One major chord', 'drill-maj', CHORD_STEPS);
-    unit('min', 'One minor chord', 'drill-min', CHORD_STEPS);
-    unit('dom', 'One dominant chord', 'drill-dom', CHORD_STEPS);
-    unit('251', 'Major 2-5-1', 'drill-251', CHORD_STEPS.concat(CONNECT_STEPS));
-    unit('hdim', 'One half-diminished chord', 'drill-hdim', CHORD_STEPS);
-    unit('m251', 'Minor 2-5-1', 'drill-m251', CHORD_STEPS.concat(CONNECT_STEPS));
+    unit('min', 'One minor chord', 'drill-min', only(one));
+    unit('dom', 'One dominant chord', 'drill-dom', only(one));
+    unit('251', 'Major 2-5-1', 'drill-251', only(cadence, Object.assign({}, CADENCE_TIPS, {
+      scale: 'Each chord\'s scale up from its root, in 8ths. All three are the same seven notes, started in different places.' })));
+    unit('hdim', 'One half-diminished chord', 'drill-hdim', only(['3rd', '5th'].concat(one.slice(1)), {
+      '5th': 'Only the flat 5th. It is the one note that separates this chord from a plain minor 7th.' }));
+    unit('m251', 'Minor 2-5-1', 'drill-m251', only(cadence, Object.assign({}, CADENCE_TIPS, {
+      scale: 'Each chord\'s scale up from its root, in 8ths. Unlike the major cadence, the notes change from chord to chord: listen for which.' })));
     const drills = [['drill-maj', 'Cmaj7'], ['drill-min', 'Dm7'], ['drill-dom', 'G7'], ['drill-hdim', 'Dm7♭5'], ['drill-251', 'major 2-5-1'], ['drill-m251', 'minor 2-5-1']];
     unit('lead', 'Approach notes and enclosures', null, drills.flatMap(([song, name]) =>
       LEAD_STEPS.map(([sid, t, tip, set]) => [sid + '-' + song.slice(6), t + ' · ' + name, tip, set, { song }])));
     const sc = { material: 'scale', subdiv: 'eighth' }, scc = { material: 'scale', mode: 'connect', subdiv: 'eighth' };
     unit('colours', 'Other scales on the 2-5-1s', null, [
-      ['alt', 'Altered on the V · major 2-5-1', 'G7 takes the altered scale, which is A♭ melodic minor.', Object.assign({ domRule: 'melodic' }, sc), { song: 'drill-251' }],
-      ['lyd', 'Lydian on the I · major 2-5-1', 'Cmaj7 takes Lydian: the major scale with a raised 4th.', sc, { song: 'drill-251', scales: { 2: 'lydian' } }],
+      ['alt', 'Altered on the V · major 2-5-1', 'G7 takes the altered scale, which is A♭ melodic minor. Every note that is not a chord tone is a tension that wants to resolve.', Object.assign({ domRule: 'melodic' }, sc), { song: 'drill-251' }],
+      ['lyd', 'Lydian on the I · major 2-5-1', 'Cmaj7 takes Lydian: the major scale with a raised 4th, so no note clashes with the 3rd.', sc, { song: 'drill-251', scales: { 2: 'lydian' } }],
       ['alt-connect', 'Altered V and Lydian I, connected', 'Both colours in one line through the cadence.', Object.assign({ domRule: 'melodic' }, scc), { song: 'drill-251', scales: { 2: 'lydian' } }],
-      ['m-harm', 'Harmonic minor on the V · minor 2-5-1', 'G7 takes C harmonic minor (Phrygian dominant).', sc, { song: 'drill-m251', scales: { 1: 'phrygDom' } }],
+      ['m-harm', 'Harmonic minor on the V · minor 2-5-1', 'G7 takes C harmonic minor (Phrygian dominant): the scale of the chord it is going to.', sc, { song: 'drill-m251', scales: { 1: 'phrygDom' } }],
       ['m-alt', 'Altered on the V · minor 2-5-1', 'G7 takes the altered scale, A♭ melodic minor.', sc, { song: 'drill-m251', scales: { 1: 'altered' } }],
       ['m-loc2', 'Locrian ♮2 on the ii · minor 2-5-1', 'Dm7♭5 takes F melodic minor: Locrian with a natural 2nd.', sc, { song: 'drill-m251', scales: { 0: 'locrian2' } }],
       ['m-mel', 'Melodic minor on the i · minor 2-5-1', 'The Cm chord takes C melodic minor.', sc, { song: 'drill-m251', scales: { 2: 'melMinor' } }],
-      ['m-all', 'All three, connected · minor 2-5-1', 'Locrian ♮2, altered and melodic minor in one line.', scc, { song: 'drill-m251', scales: { 0: 'locrian2', 1: 'altered', 2: 'melMinor' } }],
+      ['m-all', 'All three, connected · minor 2-5-1', 'Locrian ♮2, altered and melodic minor in one line: three melodic minor scales in three bars.', scc, { song: 'drill-m251', scales: { 0: 'locrian2', 1: 'altered', 2: 'melMinor' } }],
     ]);
-    const tune = only(['root', '3rd', 'triad', 'arp', 'arp-down', 'arp-3']).concat([CONNECT_STEPS[0]], only(['scale']), [CONNECT_STEPS[1]], LEAD_STEPS);
-    [['autumn-leaves', 'Autumn Leaves'], ['so-what', 'So What'], ['blue-bossa', 'Blue Bossa'], ['all-the-things', 'All the Things You Are'],
-      ['girl-from-ipanema', 'The Girl from Ipanema'], ['jazz-blues-f', 'Jazz blues in F'], ['blues-for-alice', 'Blues for Alice']]
+    // On a tune: the form in single notes, then the arpeggios, then unbroken lines, then the lead-in notes.
+    const tune = only(['root', '3rd', '7th', 'arp', 'arp-connect', 'scale-connect', 'below', 'enclosure'], TUNE_TIPS);
+    [['autumn-leaves', 'Autumn Leaves'], ['blue-bossa', 'Blue Bossa'], ['so-what', 'So What'], ['jazz-blues-f', 'Jazz blues in F'],
+      ['girl-from-ipanema', 'The Girl from Ipanema'], ['all-the-things', 'All the Things You Are'], ['blues-for-alice', 'Blues for Alice'],
+      ['stella-by-starlight', 'Stella by Starlight'], ['donna-lee', 'Donna Lee']]
       .forEach(([song, title]) => unit('tune-' + song, title, song, tune));
+    // The whole neck: the cadences in the other positions (a step sets `pos`), then in the other keys (a step sets `transpose`).
+    const con = { mode: 'connect', subdiv: 'eighth' };
+    [['251', 'Major', 'drill-251'], ['m251', 'Minor', 'drill-m251']].forEach(([id, name, song]) => {
+      unit('pos-' + id, name + ' 2-5-1 up the neck', song, POSITIONS.flatMap((p) => [
+        ['arp-p' + p, 'Arpeggios · position ' + ROMAN[p], 'Frets ' + p + ' to ' + (p + 4) + '. The same three chords, with new shapes under the fingers. Find each root first.', {}, { pos: p }],
+        ['connect-p' + p, 'Connect the arpeggios · position ' + ROMAN[p], 'Frets ' + p + ' to ' + (p + 4) + ', as one unbroken line.', con, { pos: p }],
+      ]));
+    });
+    [['251', 'Major', 'drill-251'], ['m251', 'Minor', 'drill-m251']].forEach(([id, name, song]) => {
+      const drill = E.DRILLS.find((d) => d.id === song);
+      unit('keys-' + id, name + ' 2-5-1 in every key', song, KEYS.map((t) => {
+        const k = E.keyNameFor(drill, t), key = prettyAcc(k.replace(/m$/, '')) + (/m$/.test(k) ? ' minor' : ' major');
+        return ['key-' + t, 'Connect the arpeggios · ' + key, 'The cadence in ' + key + ', in the position you are in. Staying put while the key moves is how every shape gets used.', con, { transpose: t, key }];
+      }));
+    });
     return units;
   })();
-  // The path: four chapters of units. A step's number and "next" follow this order.
+  // The path: five chapters of units. A step's number and "next" follow this order.
   const UNIT = {};
   COURSE.forEach((u) => { UNIT[u.id] = u; });
   const CHAPTERS = [
-    { title: 'One chord', blurb: 'Major, minor, dominant and half-diminished, one chord at a time.', units: ['maj', 'min', 'dom', 'hdim'] },
-    { title: 'Cadences', blurb: 'The major and the minor 2-5-1.', units: ['251', 'm251'] },
+    { title: 'The major key', blurb: 'Three chords one at a time, then together: the major 2-5-1.', units: ['maj', 'min', 'dom', '251'] },
+    { title: 'The minor key', blurb: 'The half-diminished chord, then the minor 2-5-1.', units: ['hdim', 'm251'] },
     { title: 'Colour', blurb: 'Approach notes, enclosures, and other scales on the 2-5-1s.', units: ['lead', 'colours'] },
-    { title: 'Tunes', blurb: 'Seven standards, from Autumn Leaves to Blues for Alice.', units: COURSE.filter((u) => u.id.indexOf('tune-') === 0).map((u) => u.id) },
+    { title: 'Tunes', tunes: true, blurb: 'Nine standards, from Autumn Leaves to Donna Lee.', units: COURSE.filter((u) => u.id.indexOf('tune-') === 0).map((u) => u.id) },
+    { title: 'The whole neck', blurb: 'The 2-5-1s in four more positions, then in the other eleven keys.', units: ['pos-251', 'pos-m251', 'keys-251', 'keys-m251'] },
   ];
   CHAPTERS.forEach((c, ci) => { c.n = ci + 1; c.list = c.units.map((id) => UNIT[id]); c.list.forEach((u) => { u.ch = c; }); });
+  // What each starting door marks as skipped. Nothing is locked: this only moves "next up".
+  const DOOR_SKIP = { new: [], arps: ['maj', 'min', 'dom', 'hdim'], tunes: CHAPTERS.slice(0, 3).flatMap((c) => c.units) };
   const PATH = CHAPTERS.flatMap((c) => c.list);
   const STEPS = PATH.flatMap((u, ui) => u.steps.map((st, si) => Object.assign(st, { unit: u, un: ui + 1, sn: si + 1 })));
   const clockRate = () => (window.__ctClock > 0 ? window.__ctClock : 1); // tests speed up practice time with this
@@ -1654,26 +1711,24 @@
   const dayShift = (key, by) => { const p = key.split('-').map(Number); return dayKey(new Date(p[0], p[1] - 1, p[2] + by)); };
   const daysSince = (ms) => { if (!ms) return null; const a = dayKey(new Date(ms)), b = today(); return Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5); };
 
-  // Course state, checked field by field. Progress saved before stars existed ({ n, bpm, at }) becomes stars from its best tempo,
-  // at least one, since the minute was played; its stars also count as points once. A save without base tempos gets the defaults.
+  // Course state, checked field by field. A save without base tempos gets the defaults.
   function sanitizeCourse() {
-    const cz = S.course && typeof S.course === 'object' ? S.course : {};
-    const old = cz.v !== 2;
+    const raw = S.course && typeof S.course === 'object' ? S.course : {};
+    const cz = raw.v === 3 ? raw : {}; // the course was rebuilt at v3: progress saved before it starts over
     const C = {
-      v: 2, cur: typeof cz.cur === 'string' && STEPS.some((x) => x.id === cz.cur) ? cz.cur : null, done: {},
+      v: 3, cur: typeof cz.cur === 'string' && STEPS.some((x) => x.id === cz.cur) ? cz.cur : null, done: {},
       place: ['new', 'arps', 'tunes'].includes(cz.place) ? cz.place : null, skip: {},
       pts: clamp(Math.round(+cz.pts) || 0, 0, 1e7), acc: clamp(+cz.acc || 0, 0, 60),
       goal: [5, 10, 15].includes(+cz.goal) ? +cz.goal : 5, days: {}, streak: { n: 0, last: null }, warm: {},
-      base: {}, prac: null,
+      base: {}, prac: null, home: Number.isFinite(cz.home) ? clamp(Math.round(cz.home), 0, MAX_POS) : null, keyed: !!cz.keyed,
     };
     const bz = cz.base && typeof cz.base === 'object' ? cz.base : {};
     Object.keys(STAR_BPM).forEach((k) => { C.base[k] = Number.isFinite(+bz[k]) && +bz[k] > 0 ? clampBase(k, +bz[k]) : DOOR_BPM.new[k]; });
     if (cz.done && typeof cz.done === 'object') Object.keys(cz.done).slice(0, 600).forEach((id) => {
       const d = cz.done[id];
       if (!d || typeof d !== 'object') return;
-      const st = STEPS.find((x) => x.id === id);
+      if (!STEPS.some((x) => x.id === id)) return;
       const r = { n: clamp(Math.round(+d.n) || 0, 0, 9999), bpm: clamp(Math.round(+d.bpm) || 0, 0, 300), at: +d.at || 0, stars: clamp(Math.round(+d.stars) || 0, 0, 3) };
-      if (old) { r.n = Math.max(1, r.n); r.stars = Math.max(1, st ? starsFor(st, r.bpm) : 1); C.pts += r.stars * POINTS.star; }
       if (d.mic) r.mic = true;
       if (d.known && !r.stars) r.known = true;
       if (d.more) r.more = true;
@@ -1695,7 +1750,12 @@
   // practice (looping, a little faster each time round), test (a unit's test out), ending (waiting for the last check), done.
   const CR = { phase: 'pass', base: 'pass', t0: null, bars: 0, hist: [], barT: 0, barBpm: 0, checks: [], verdicts: [], best: 0, held: 0, pts0: 0, lv0: 0, stars0: 0, gained: 0, unit: null, set: null, bpm: 0, again: false, played: 0 };
   const curStep = () => (S.course.cur ? STEPS.find((x) => x.id === S.course.cur) || null : null);
-  const nextStep = (st) => STEPS[STEPS.indexOf(st) + 1] || null;
+  // The step after this one. Leaving a unit, it passes over units the starting door skipped (unless they have been played).
+  const nextStep = (st) => {
+    const i = STEPS.indexOf(st), nx = STEPS[i + 1] || null;
+    if (!nx || nx.unit === st.unit) return nx;
+    return STEPS.slice(i + 1).find((x) => !S.course.skip[x.unit.id] || unitStars(x.unit) > 0) || nx;
+  };
   // Next up: the first step without progress, outside the units the placement skipped. Nothing is locked; this is only a highlight.
   const nextUp = () => STEPS.find((x) => !rec(x.id) && !S.course.skip[x.unit.id]) || STEPS.find((x) => !rec(x.id)) || STEPS[0];
   // A unit's test out plays its hardest step: the most notes to the beat, the later one on a tie.
@@ -1703,7 +1763,17 @@
   const hardest = (u) => u.steps.reduce((a, x) => ((NPB[x.set.subdiv] || 2) >= (NPB[a.set.subdiv] || 2) ? x : a), u.steps[0]);
   const recOf = (st) => S.course.done[st.id] || (S.course.done[st.id] = { n: 0, bpm: 0, at: Date.now(), stars: 0 });
 
-  // Set the page up for one step: its tune, its pattern, the player's base tempo. The position and key stay yours.
+  // Steps in "The whole neck" set the position or the key themselves. The player's own position is kept in course.home and
+  // comes back with the next step that sets none (or on leaving the course); a key set by a step is dropped the same way.
+  function courseHome(st) {
+    const C = S.course;
+    if (st && st.pos != null) { if (C.home == null) C.home = S.pos; S.pos = st.pos; }
+    else if (C.home != null) { S.pos = C.home; C.home = null; }
+    if (st && st.transpose != null) { S.transpose = st.transpose; C.keyed = true; }
+    else if (C.keyed || (st && S.songId !== st.song)) { S.transpose = 0; C.keyed = false; }
+  }
+
+  // Set the page up for one step: its tune, its pattern, the player's base tempo. The position and key stay yours unless the step sets them.
   // opts: play (open on the brief, or start a test out), phase ('test'), unit (for a test out), practice (resume practice at this bpm).
   function startStep(id, opts) {
     const o = opts || {};
@@ -1712,7 +1782,7 @@
     hideResult(); hideAsk();
     CR.phase = 'done'; // so stopping does not reset a run that is about to be replaced
     stop();
-    if (S.songId !== st.song) S.transpose = 0;
+    courseHome(st);
     S.songId = st.song; S.loop = null; S.trainer.on = false; S.style = 'auto'; S.exCurrent = null;
     Object.keys(PAT0).forEach((k) => { S[k] = st.set[k]; });
     if (st.scales) S.scalePicks[st.song] = Object.assign({}, st.scales);
@@ -1744,6 +1814,7 @@
     $('brief').hidden = true;
     document.body.classList.remove('brief-on');
     if ($('result').hidden && $('ask').hidden) document.body.classList.remove('result-on');
+    fbCheck();
   }
   const passWords = () => (!M.an ? '' : M.song.drill ? PASS_TIMES + ' times through' : 'Once through the form, ' + M.an.bars.length + ' bars,');
   function paintBriefTempo() {
@@ -1762,9 +1833,10 @@
     const list = $('b-list');
     list.textContent = '';
     const row = (k, v, cls) => { const li = el('li', cls || null); li.append(el('strong', null, k), el('span', null, v)); list.append(li); };
-    row('You play', $('line-meta').textContent + ', over ' + (song.drill ? song.title.split(': ')[1] : song.title) + '.');
-    row('Where', 'Frets ' + S.pos + ' to ' + (S.pos + S.span - 1) + ', the position you have set. Move it under the fretboard if you like.', 'b-opt');
-    row('Stars', 'Hold ' + t[0] + ', ' + t[1] + ' and ' + t[2] + ' bpm for 4 bars' + (T.on ? ', with 80% of the notes right' : '') + ', at any point in the step.', 'b-opt');
+    const chords = Array.from(new Set(M.an.bars.flatMap((b) => b.chords.map(chordText)))).join(', ');
+    row('You play', $('line-meta').textContent + ', over ' + (song.drill ? chords : song.title) + '.');
+    if (st.pos != null) row('Where', 'Frets ' + S.pos + ' to ' + (S.pos + S.span - 1) + '. This step moves you there; your own position comes back after it.');
+    if (st.key) row('Key', st.key + '. This step sets it; the key goes back to C after it.');
     paintBriefTempo();
     $('b-skip').hidden = !!rec(st.id); // already played or already marked
     $('brief').hidden = false;
@@ -2137,23 +2209,25 @@
     $('g-lv').textContent = LEVELS[lv][0];
     $('g-pts').textContent = C.pts + ' points';
     $('g-next').textContent = nx ? (nx[1] - C.pts) + ' to ' + nx[0] : 'Top level';
+    $('g-level').title = $('g-next').textContent;
     $('g-bar').style.width = (nx ? (100 * (C.pts - LEVELS[lv][1])) / (nx[1] - LEVELS[lv][1]) : 100) + '%';
     const m = minsToday(), f = Math.min(1, m / C.goal);
     $('g-ring-fill').style.strokeDashoffset = String(100 - 100 * f);
     $('g-ring').classList.toggle('met', f >= 1);
     $('g-min').textContent = Math.floor(m) + ' of ' + C.goal;
     const n = streakNow();
-    $('g-streak').textContent = n ? n + (n === 1 ? ' day' : ' days') + ' in a row' : 'No streak yet';
+    $('g-streak').textContent = n > 1 ? n + ' days in a row' : '';
     $('g-ring').setAttribute('aria-label', 'Today: ' + Math.floor(m) + ' of ' + C.goal + ' minutes. Daily goal, change it');
     document.querySelectorAll('[data-goal] button').forEach((b) => b.setAttribute('aria-checked', String(+b.dataset.val === C.goal)));
     $('set-go').textContent = CR.set ? 'Today\'s set, ' + (CR.set.i + 1) + ' of ' + CR.set.items.length : 'Play today\'s set';
+    $('set-go').hidden = !CR.set && !Object.keys(C.done).length; // before the first step there is nothing to mix: the path's own Start is the one thing to press
   }
 
   const UI = { open: null, sel: null, chaps: {} };
   const needPlacement = () => !S.course.place && !Object.keys(S.course.done).length;
   const warmDone = () => QUESTS.filter((q) => S.course.warm[q.id]).length;
 
-  // The path: a warm-up station, then four chapters of stations. Rebuilt when progress changes, not on every control.
+  // The path: a warm-up station until it is done, then five chapters of stations. Rebuilt when progress changes, not on every control.
   function renderCourse() {
     paintGame();
     const doors = needPlacement();
@@ -2168,11 +2242,13 @@
     host.textContent = '';
     // warm-up station
     const w = warmDone();
-    const ws = el('button', 'station warm' + (w === QUESTS.length ? ' full' : ''));
-    ws.type = 'button'; ws.dataset.act = 'warm';
-    const wm = el('span', 'mark'); wm.style.setProperty('--f', String(w / QUESTS.length));
-    ws.append(wm, el('span', 'st-t', 'Warm-up: find your way around'), el('span', 'st-m', w === QUESTS.length ? 'Done' : w + ' of ' + QUESTS.length + ' quests'));
-    host.append(ws);
+    if (w < QUESTS.length) { // once done it leaves the path; Help still opens it
+      const ws = el('button', 'station warm');
+      ws.type = 'button'; ws.dataset.act = 'warm';
+      const wm = el('span', 'mark'); wm.style.setProperty('--f', String(w / QUESTS.length));
+      ws.append(wm, el('span', 'st-t', 'Warm-up: find your way around'), el('span', 'st-m', w ? w + ' of ' + QUESTS.length : 'Optional'));
+      host.append(ws);
+    }
     CHAPTERS.forEach((ch) => {
       const got = ch.list.reduce((a, u) => a + unitStars(u), 0), max = ch.list.reduce((a, u) => a + 3 * u.steps.length, 0);
       const skipped = ch.list.every((u) => C.skip[u.id]) && !got;
@@ -2181,7 +2257,11 @@
       const sec = el('section', 'chap' + (open ? ' open' : '') + (skipped ? ' skipped' : ''));
       const hd = el('button', 'chap-h');
       hd.type = 'button'; hd.dataset.act = 'chap'; hd.dataset.n = ch.n; hd.setAttribute('aria-expanded', String(open));
-      hd.append(el('span', 'chap-n', String(ch.n)), el('span', 'chap-t', ch.title), el('span', 'chap-m', skipped ? 'Skipped' : got + ' of ' + max + ' stars'), el('span', 'caret'));
+      const cm = el('span', 'chap-m');
+      if (skipped) cm.textContent = 'Skipped';
+      else if (got) cm.append(star(true, 'tiny'), document.createTextNode(String(got)));
+      hd.append(el('span', 'chap-n', String(ch.n)), el('span', 'chap-t', ch.title), cm, el('span', 'caret'));
+      hd.setAttribute('aria-label', 'Chapter ' + ch.n + ', ' + ch.title + (skipped ? ', skipped' : ', ' + got + ' of ' + max + ' stars'));
       sec.append(hd);
       if (open) {
         sec.append(el('p', 'chap-b', ch.blurb));
@@ -2205,7 +2285,7 @@
     const meta = el('span', 'st-m');
     const marked = u.steps.filter((x) => rec(x.id) && rec(x.id).more).length;
     if (marked) { const m = el('span', 'st-more', String(marked)); m.title = marked + ' marked for more practice'; meta.append(m); }
-    meta.append(star(got > 0, 'tiny'), document.createTextNode(got + ' / ' + max));
+    if (got) meta.append(star(true, 'tiny'), document.createTextNode(String(got)));
     b.append(mk, t, meta);
     b.setAttribute('aria-label', u.title + ', ' + got + ' of ' + max + ' stars' + (marked ? ', ' + marked + ' marked for more practice' : '') + (isNext ? ', next up' : '') + (skipped ? ', skipped' : ''));
     li.append(b);
@@ -2226,31 +2306,22 @@
       n.setAttribute('aria-pressed', String(x === sel));
       n.setAttribute('aria-label', 'Step ' + (i + 1) + ', ' + x.title + ', ' + (known ? 'marked as known' : starWord(starsOf(x.id)).toLowerCase()) + (more ? ', marked for more practice' : ''));
       n.title = x.title;
-      n.append(el('span', 'node-n', String(i + 1)), known ? el('span', 'node-k', 'known') : starRow(starsOf(x.id), 'pip'));
+      n.append(el('span', 'node-n', String(i + 1)));
+      if (known) n.append(el('span', 'node-k', 'known')); else if (starsOf(x.id)) n.append(starRow(starsOf(x.id), 'pip'));
       strip.append(n);
     });
     box.append(strip);
     // the selected step
     const d = el('div', 'detail');
-    const t = targets(sel), s = starsOf(sel.id), r = rec(sel.id);
+    const r = rec(sel.id);
     const head = el('div', 'd-head');
-    head.append(el('strong', 'd-t', sel.title), el('span', 'meta', 'Step ' + sel.sn + ' of ' + u.steps.length));
+    head.append(el('strong', 'd-t', sel.title));
     d.append(head, el('p', 'd-tip', sel.tip));
-    const tg = el('ul', 'targets');
-    tg.setAttribute('aria-label', 'Tempo for each star');
-    t.forEach((bpm, i) => {
-      const li = el('li', i < s ? 'got' : '');
-      li.append(starRow(i + 1, 'tgt'), el('span', 'bpm-n', String(bpm)));
-      li.setAttribute('aria-label', starWord(i + 1) + ': ' + bpm + ' bpm' + (i < s ? ', earned' : ''));
-      tg.append(li);
-    });
-    tg.append(el('li', 'unit-l', 'bpm'));
-    d.append(tg);
-    const best = r && r.bpm ? 'Best ' + r.bpm + ' bpm held for 4 bars' + (r.n ? ', played ' + r.n + (r.n === 1 ? ' time' : ' times') : '') + '.' : '';
-    const bits = [best, r && r.more ? 'Marked for more practice.' : '', 'First pass at ' + baseOf(sel) + ' bpm.'].filter(Boolean);
-    d.append(el('p', 'meta d-best', bits.join(' ')));
+    // tempos and stars are on the brief and the lesson card; here only what the player has done with this step
+    const best = r && r.bpm ? 'Best ' + r.bpm + ' bpm, ' + starWord(starsOf(sel.id)).toLowerCase() + '.' : r && r.known ? 'Marked as known.' : '';
+    d.append(el('p', 'meta d-best', [best, r && r.more ? 'Marked for more practice.' : ''].filter(Boolean).join(' ')));
     const btns = el('div', 'd-btns');
-    const go = el('button', 'btn', 'Start'); go.type = 'button'; go.dataset.act = 'start'; go.dataset.step = sel.id;
+    const go = el('button', 'btn', r ? 'Play it again' : 'Start'); go.type = 'button'; go.dataset.act = 'start'; go.dataset.step = sel.id;
     const pr = el('button', 'btn ghost', 'I know this'); pr.type = 'button'; pr.dataset.act = 'prove'; pr.dataset.step = sel.id;
     pr.title = 'Mark this step as known and go to the next one. No stars: those are for playing it.';
     btns.append(go, pr);
@@ -2261,8 +2332,9 @@
     const h = hardest(u);
     if (u.steps.some((x) => !starsOf(x.id))) {
       const to = el('div', 'testout');
-      const tb = el('button', 'btn ghost small', 'Test out'); tb.type = 'button'; tb.dataset.act = 'test'; tb.dataset.unit = u.id;
-      to.append(tb, el('span', 'meta', 'Hold ' + targets(h)[1] + ' bpm for 4 bars on the hardest step, "' + h.title + '", and every step here gets a star.'));
+      const tb = el('button', 'link-btn', 'Test out of this unit'); tb.type = 'button'; tb.dataset.act = 'test'; tb.dataset.unit = u.id;
+      tb.title = 'Hold ' + targets(h)[1] + ' bpm for 4 bars on the hardest step, "' + h.title + '", and every step here gets a star.';
+      to.append(tb, el('span', 'meta', '4 bars of its hardest step at ' + targets(h)[1] + ' bpm.'));
       box.append(to);
     }
     return box;
@@ -2278,7 +2350,10 @@
     document.body.classList.toggle('in-step', !!st || !!CR.setEnd);
     document.body.classList.toggle('no-chart', !!st && ['drill-maj', 'drill-min', 'drill-dom', 'drill-hdim'].includes(st.song)); // one chord needs no chart
     showPaper();
-    $('cs-expand').textContent = S.view === 'course' ? 'Open in the full tool' : 'Back to the course page';
+    $('cs-expand').hidden = S.view === 'course'; // on the Practice page it is the way back to the course; from the course, Practice in the top bar opens the full tool
+    $('cs-leave').textContent = S.view === 'course' ? 'Course' : 'Leave the course';
+    $('cs-leave').setAttribute('aria-label', S.view === 'course' ? 'Back to the course path' : 'Leave the course');
+    document.body.classList.toggle('is-drill', !!st && st.song.indexOf('drill-') === 0); // four bars are the whole form
     document.querySelectorAll('#path .node.cur').forEach((r) => r.classList.remove('cur'));
     if (!st) return;
     const node = document.querySelector('#path .node[data-step="' + st.id + '"]');
@@ -2342,6 +2417,7 @@
     $('ask').hidden = true;
     document.body.classList.remove('ask-on');
     if ($('result').hidden && $('brief').hidden) document.body.classList.remove('result-on');
+    fbCheck();
   }
   function showAsk(view) {
     const st = curStep();
@@ -2508,17 +2584,17 @@
     const k = S.course.goal / 5, used = new Set(), items = [];
     const open = STEPS.filter((x) => !rec(x.id) && !S.course.skip[x.unit.id]);
     const news = [];
-    for (const x of open) { if (news.length >= 3 * k) break; if (x.unit.ch.n !== 4 || news.length < k) news.push(x); }
+    for (const x of open) { if (news.length >= 3 * k) break; if (!x.unit.ch.tunes || news.length < k) news.push(x); }
     const take = (list, n, why) => { const out = []; for (const x of list) { if (out.length >= n) break; if (!used.has(x)) { used.add(x); out.push({ id: x.id, st: x, why: why(x) }); } } return out; };
     const fresh = take(news, k, (x) => 'New: next on your path, ' + x.unit.title + '.');
     const ago = (x) => { const d = daysSince(rec(x.id).at); return d == null ? '' : d <= 0 ? ', played today' : d === 1 ? ', played yesterday' : ', played ' + d + ' days ago'; };
     const more = (x) => (rec(x.id).more ? 1 : 0);
     const order = (a, b) => more(b) - more(a) || starsOf(a.id) - starsOf(b.id) || (rec(a.id).at || 0) - (rec(b.id).at || 0);
     const revWhy = (x) => 'Review: ' + (more(x) ? 'marked for more practice' : starWord(starsOf(x.id)).toLowerCase()) + ago(x) + '.';
-    const done = STEPS.filter((x) => rec(x.id) && !rec(x.id).known && (rec(x.id).more || (starsOf(x.id) < 3 && x.unit.ch.n !== 4))).sort(order);
+    const done = STEPS.filter((x) => rec(x.id) && !rec(x.id).known && (rec(x.id).more || (starsOf(x.id) < 3 && !x.unit.ch.tunes))).sort(order);
     let reviews = take(done, 2 * k, revWhy);
     if (reviews.length < 2 * k) reviews = reviews.concat(take(news.concat(open), 2 * k - reviews.length, (x) => 'New: after that on your path.'));
-    const tunes = STEPS.filter((x) => x.unit.ch.n === 4);
+    const tunes = STEPS.filter((x) => x.unit.ch.tunes);
     const tuneOpen = tunes.filter((x) => !rec(x.id));
     const tuneRev = tunes.filter((x) => rec(x.id) && !rec(x.id).known && starsOf(x.id) < 3).sort(order);
     let tn = take(tuneOpen, k, (x) => 'Tune: the next step on ' + x.unit.title + '.');
@@ -2526,6 +2602,15 @@
     for (let i = 0; i < k; i++) [reviews[2 * i], fresh[i], reviews[2 * i + 1], tn[i]].forEach((it) => { if (it) items.push(it); });
     return items;
   }
+  // for tests: every step of the course, and what opening one sets the page to (no playback)
+  window.__ctSteps = () => STEPS.map((x) => x.id);
+  window.__ctProbe = (id) => {
+    startStep(id, {});
+    const notes = getLine(P.base || 0).notes;
+    return { id, unit: curStep().unit.title, title: curStep().title, song: S.songId, pos: S.pos, transpose: S.transpose, key: E.keyNameFor(M.song, S.transpose),
+      bars: M.an.bars.length, notes: notes.length, frets: [Math.min.apply(null, notes.map((n) => n.f)), Math.max.apply(null, notes.map((n) => n.f))],
+      chords: Array.from(new Set(M.an.bars.flatMap((b) => b.chords.map(chordText)))).join(' ') };
+  };
   window.__ctSetPlan = () => buildSet().map((it) => it.id + ' at ' + baseOf(it.st) + ' bpm: ' + it.why); // for tests: what a set would pick now
   function startSet() {
     const items = buildSet();
@@ -2595,14 +2680,24 @@
   function place(kind) {
     const C = S.course;
     C.place = kind;
-    const upto = kind === 'arps' ? 1 : kind === 'tunes' ? 3 : 0;
-    CHAPTERS.slice(0, upto).forEach((c) => c.list.forEach((u) => { C.skip[u.id] = true; }));
+    DOOR_SKIP[kind].forEach((id) => { C.skip[id] = true; });
     C.base = Object.assign({}, DOOR_BPM[kind]);
     UI.open = nextUp().unit.id; UI.sel = null; UI.chaps = {};
     saveState();
     renderCourse();
     const n = document.querySelector('#path .stn.next .station');
     if (n) n.focus({ preventScroll: true });
+  }
+
+  // Back to the path: the step closes, and a position or key it set goes back to the player's own.
+  function leaveStep() {
+    const moved = S.course.home != null || S.course.keyed;
+    S.course.cur = null; S.course.prac = null; CR.set = null;
+    hideResult(); hideAsk(); hideBrief(); stop();
+    courseHome(null);
+    saveState();
+    if (moved) refresh(true);
+    renderCourse(); relayout();
   }
 
   function wireCourse() {
@@ -2629,6 +2724,9 @@
     $('cs-prove').addEventListener('click', () => { if (S.course.cur) knowStep(S.course.cur); });
     $('b-skip').addEventListener('click', () => { if (S.course.cur) knowStep(S.course.cur); });
     $('b-start').addEventListener('click', () => { hideBrief(); play(); });
+    $('b-back').addEventListener('click', leaveStep);
+    // Course in the top bar is the path: pressed while a lesson is open on the course page, it goes back to it
+    document.querySelector('.views a[data-view="course"]').addEventListener('click', () => { if (S.view === 'course' && S.course.cur) leaveStep(); });
     $('b-down').addEventListener('click', () => nudgeBase(-1));
     $('b-up').addEventListener('click', () => nudgeBase(1));
     $('ask').addEventListener('click', (e) => { const b = e.target.closest('[data-ans]'); if (b) answer(b.dataset.ans); });
@@ -2639,8 +2737,8 @@
     $('cs-next').addEventListener('click', () => { const n = curStep() && nextStep(curStep()); if (n) startStep(n.id, { play: true }); });
     $('cs-slower').addEventListener('click', practiceSlower);
     $('cs-mark').addEventListener('click', toggleMark);
-    $('cs-setstop').addEventListener('click', () => { stop(); endSet(false); });
-    $('cs-leave').addEventListener('click', () => { S.course.cur = null; S.course.prac = null; CR.set = null; hideResult(); hideAsk(); stop(); saveState(); renderCourse(); relayout(); });
+    $('cs-setstop').addEventListener('click', leaveStep); // stopping a set goes back to the path
+    $('cs-leave').addEventListener('click', leaveStep);
     $('r-next').addEventListener('click', () => { if (CR.setEnd) { hideResult(); renderCourse(); relayout(); return; } resultAct('next'); });
     $('r-again').addEventListener('click', () => resultAct('again'));
     document.querySelectorAll('[data-goal] button').forEach((b) => b.addEventListener('click', () => {
@@ -2653,7 +2751,7 @@
     $('course-reset').addEventListener('click', (e) => {
       if (Date.now() - armed > 4000) { armed = Date.now(); e.target.textContent = 'Tap again to erase progress'; setTimeout(() => { e.target.textContent = 'Reset progress'; }, 4000); return; }
       armed = 0; e.target.textContent = 'Reset progress';
-      Object.assign(S.course, { done: {}, skip: {}, place: null, pts: 0, acc: 0, warm: {}, base: Object.assign({}, DOOR_BPM.new), prac: null });
+      Object.assign(S.course, { done: {}, skip: {}, place: null, pts: 0, acc: 0, warm: {}, base: Object.assign({}, DOOR_BPM.new), prac: null, cur: null, days: {}, streak: { n: 0, last: null }, home: null, keyed: false });
       UI.open = null; UI.sel = null; UI.chaps = {};
       saveState(); renderCourse();
     });

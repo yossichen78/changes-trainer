@@ -17,6 +17,8 @@ jobs:
         uses: actions/checkout@v6
       - name: Engine tests
         run: |
+          node --check src/engine.js
+          node --check src/app.js
           node test/run.js
           node test/listen.js
       - name: Build the page

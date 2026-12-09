@@ -23,7 +23,8 @@ with sync_playwright() as p:
         for li in pg.locator('#b-list li:visible').all_inner_texts(): print(name, '                 ', li.replace('\n', ': '))
         print(name, '                  tempo:', pg.inner_text('.b-tempo').replace('\n', ' '), '|', pg.inner_text('#b-tnote') if vis('#b-tnote') else '')
         fits = pg.evaluate("""(() => { const t = document.getElementById('transport').getBoundingClientRect();
-          return ['b-start', 'b-skip', 'b-down', 'b-up'].every((id) => { const r = document.getElementById(id).getBoundingClientRect(); return r.top >= 0 && r.bottom <= t.top + 1 && r.height >= 40 && r.width >= 40; }); })()""")
+          return ['b-start', 'b-skip', 'b-down', 'b-up'].every((id) => { const r = document.getElementById(id).getBoundingClientRect(); return r.top >= 0 && r.bottom <= (t.height ? t.top + 1 : innerHeight) && r.height >= 40 && r.width >= 40; }); })()""")
+        if not fits: errors.append(name + ': brief buttons off screen or small')
         print(name, '                  Start, skip, minus and plus on screen and 40 px:', fits, '| sideways', pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth"))
         pg.click('#b-up'); pg.click('#b-up'); pg.click('#b-up'); pg.wait_for_timeout(100)
         print(name, 'plus 3 times   :', pg.inner_text('#b-bpm'), 'bpm | saved base', base(), '| transport', pg.input_value('#tempo-num'))
@@ -37,16 +38,24 @@ with sync_playwright() as p:
         # skip from the brief
         pg.click('#b-skip'); pg.wait_for_timeout(600)
         print(name, 'brief skip     :', brief(), '| playing', playing(), '|', saved())
-        # Play on the transport starts the first pass from the brief
-        pg.click('#play'); pg.wait_for_timeout(1000)
-        print(name, 'transport Play :', brief(), '| playing', playing(), '|', pg.inner_text('#cs-status'))
+        # the brief has the only Start: the transport is away until the pass plays. Space still starts it.
+        bar = pg.is_visible('#transport')
+        pg.keyboard.press('Space'); pg.wait_for_timeout(1000)
+        print(name, 'Space starts   :', brief(), '| playing', playing(), '| transport under the brief', bar, '| while playing', pg.is_visible('#transport'), '|', pg.inner_text('#cs-status'))
+        if bar or not pg.is_visible('#transport') or playing() != True: errors.append(name + ': transport or Space wrong on the brief')
         pg.click('#stop'); pg.wait_for_timeout(300)
+        # back to the path from the lesson card: the lesson goes, the path comes back
+        pg.click('#cs-leave'); pg.wait_for_timeout(300)
+        print(name, 'back to path   : path', vis('#path'), '| lesson', vis('#course-strip'), '| transport', vis('#transport'))
+        if not vis('#path') or vis('#course-strip') or vis('#transport'): errors.append(name + ': leaving a lesson did not show the path alone')
         # skip from the path: pick step 6 there and use its button
         pg.locator('.node[data-step]').nth(5).scroll_into_view_if_needed(); pg.locator('.node[data-step]').nth(5).click(); pg.wait_for_timeout(300)
         pg.locator('button[data-act="prove"]:visible').first.click(); pg.wait_for_timeout(600)
         print(name, 'path skip      :', brief(), '|', saved())
         print(name, 'path marks     :', pg.locator('.node.known').count(), 'known nodes |', pg.locator('.node.known .node-k').first.inner_text() if pg.locator('.node.known').count() else '')
-        # a known step that is then played: its first pass counts, and a star replaces the mark
+        # the brief's own way back, then a known step that is then played: its first pass counts, and a star replaces the mark
+        pg.click('#b-back'); pg.wait_for_timeout(300)
+        print(name, 'back from brief:', brief(), '| path', vis('#path'))
         pg.locator('.node[data-step]').nth(1).click(); pg.wait_for_timeout(300)
         print(name, 'known step     : skip offered again', pg.locator('button[data-act="prove"]:visible').count(), '|', pg.inner_text('.detail .d-best'))
         pg.locator('button[data-act="start"]:visible').first.click(); pg.wait_for_timeout(400)
@@ -62,6 +71,9 @@ with sync_playwright() as p:
         print(name, 'Easy, next     :', brief(), '| playing', playing(), '| first pass at', pg.inner_text('#b-bpm'))
         pg.reload(); pg.wait_for_timeout(600)
         print(name, 'after reload   :', saved(), '| known nodes', pg.locator('.node.known').count(), '| base', base())
+        # Course in the top bar goes back to the path too
+        pg.click('.views a[data-view="course"]'); pg.wait_for_timeout(300)
+        print(name, 'Course tab     : path', vis('#path'), "| today's set offered", vis('#set-go'))
         # today's set: the brief starts the drill by itself, unless the player touches the tempo
         pg.click('#set-go'); pg.wait_for_timeout(700)
         print(name, 'set, step 1    :', brief(), '|', pg.inner_text('#b-count') if vis('#b-count') else '', '| playing', playing())

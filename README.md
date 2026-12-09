@@ -13,7 +13,8 @@ What it does beyond that: single notes, triads, arpeggios and scales; lines that
 restart on each chord or connect through the changes; lead-in notes and
 enclosures; a choice of scale per chord; swing, bossa and ballad backing; a speed
 trainer; saved exercises and templates; a microphone test mode; and a course of
-167 steps from one note on one chord to whole tunes, played as a game that
+191 steps from one note on one chord to whole tunes, every position and every
+key, played as a game that
 adapts to the player's tempo: stars for tempo, points and levels, a daily goal
 and streak, and a short set picked for you each day, with progress kept in the
 browser.
@@ -35,27 +36,61 @@ One HTML file, two views switched by the address hash:
   top bar: Tune (from the tune name), Saved, Sound, Help (keys and the tour).
   The page follows the device's light or dark mode; Colours in the Sound sheet
   fixes it to light or dark.
-- `#/course`: the course as a game (below), beside the same player cut down to
-  what a step needs: the lesson card, the fretboard and the paper (no chart for
-  one-chord steps). Under 1000 px the player comes first and the path follows.
-  "Open in the full tool" switches view and keeps the step; changing the tune by
-  hand leaves the course.
+- `#/course`: the course as a game (below). It shows the path or a lesson,
+  never both. The path has no transport, since nothing plays there. A lesson
+  is the same player cut down to what a step needs: the lesson card, the
+  fretboard with its position stepper, the paper (no chart for one-chord
+  steps) and a transport of play, stop and tempo. "Course" on the lesson card,
+  on the brief and in the top bar goes back to the path. Practice in the top
+  bar opens the step in the full tool; changing the tune by hand leaves the
+  course.
 
 On a screen at least 600 px wide and 600 px tall the page fits the window and
 the chart and the line scroll inside it; smaller screens scroll as a page.
 
 ## The course
 
-167 steps in 15 units, shown as a path of four chapters (One chord, Cadences,
-Colour, Tunes) with each unit a station and its stars out of the possible
-total. The header carries the level, the points, today's ring with the streak
-(tap the ring to set the daily goal of 5, 10 or 15 minutes) and "Play today's
-set". Nothing is locked; "next up" is only a highlight.
+191 steps in 21 units, shown as a path of five chapters with each unit a
+station:
+
+1. **The major key**: one major, one minor and one dominant chord, then the
+   major 2-5-1. The first chord has all eleven steps (root, 3rd, 5th, 7th,
+   triad, arpeggio, scale, arpeggio down, arpeggio from the 3rd, 5th and 7th);
+   the next two leave out the root and the 5th. The cadence adds the roots and
+   two connected lines and drops the 5th and the triad.
+2. **The minor key**: the half-diminished chord, then the minor 2-5-1.
+3. **Colour**: approach notes and enclosures on every drill, then the altered,
+   Lydian, harmonic minor and melodic minor scales on the cadences.
+4. **Tunes**: nine standards in order of difficulty (Autumn Leaves, Blue
+   Bossa, So What, a jazz blues in F, The Girl from Ipanema, All the Things You
+   Are, Blues for Alice, Stella by Starlight, Donna Lee), eight steps each:
+   roots, 3rds and 7ths through the form, the arpeggios, connected arpeggios
+   and scales, approach notes and enclosures.
+5. **The whole neck**: both cadences in the four other positions (II, VII, X,
+   XII), then in the other eleven keys round the cycle of fourths. These steps
+   set the position (`pos`) or the key (`transpose`) themselves; the player's
+   own position and the key of C come back with the next step that sets none,
+   or on going back to the path (`courseHome` in `app.js`).
+
+The header carries the level and points, today's ring (tap it to set the daily
+goal of 5, 10 or 15 minutes; a streak of two days or more shows under it) and,
+once a step has been played, "Play today's set". An open unit shows its steps
+as numbered nodes (stars appear on a node once earned), the selected step's
+title and what it teaches, and Start. Tempos and star targets are on the brief
+and the lesson card, not on the path. Nothing is locked; "next up" is only a
+highlight. "Reset progress" under the path (two presses) starts the course
+over.
+
+Progress saved before this layout (course state without `v: 3`) starts over
+once, on the next visit; tunes, exercises and settings are kept.
 
 - **Placement.** A new player picks a door: "New to this" (the start), "I know
-  my arpeggios" (the 2-5-1s) or "I play tunes" (Autumn Leaves). Earlier units
-  are marked as skipped. The door also seeds the base tempos (below).
-- **Warm-up.** The first station: six quests on the Practice page (move the
+  my arpeggios" (the major 2-5-1; the four single chords are marked as
+  skipped) or "I play tunes" (Autumn Leaves; the three chapters before it are
+  skipped). "Move on" passes over skipped units. The door also seeds the base
+  tempos (below).
+- **Warm-up.** The first station until it is done (Help opens it after that):
+  six quests on the Practice page (move the
   position, play and pause, change the tune, change the pattern, loop a bar,
   switch tab and notation), done in any order, 10 points each.
 - **The base tempo.** One per note value (half notes, quarters, 8ths,
@@ -64,9 +99,11 @@ set". Nothing is locked; "next up" is only a highlight.
   100 / 86 / 76. A base stays between 40 bpm and the three-star tempo for its
   note value. A save without base tempos gets the "New to this" values.
 - **The brief**: starting a step first shows, on the stage, what it is: the
-  title, what you play and over what, the position, the three star tempos, and
-  "First pass at 72 bpm" with minus and plus (2 bpm a press; this sets the base
-  for that note value). "Start" and "I know this".
+  title, what it teaches, what you play and over what (and the position or key
+  when the step sets one), and "First pass at 72 bpm" with minus and plus
+  (2 bpm a press; this sets the base for that note value). "Start", "I know
+  this" and "Course" (back to the path). The transport is away under the brief
+  and the question; Space still starts the pass.
 - **The first pass** plays at that tempo with no speeding up: 4 times through
   a drill (16 bars) or once through a tune's form. The lesson card counts it
   ("time 2 of 4", "bar 9 of 32"). Then the stage asks **How was that?**
@@ -191,12 +228,15 @@ They use hooks the page reads only for tests: `window.__ctPassBars` sets how
 many bars a first pass lasts, `window.__ctLoopBars` how many bars practice
 plays before it speeds up, `window.__ctClock` speeds up practice time,
 `window.__ctToday = 'YYYY-MM-DD'` moves the local day, `window.__ctSim`
-replaces the microphone with a scripted player, and `window.__ctSetPlan()`
-returns what today's set would pick, at what tempo and why.
+replaces the microphone with a scripted player, `window.__ctSetPlan()`
+returns what today's set would pick, at what tempo and why,
+`window.__ctSteps()` lists every step of the course and
+`window.__ctProbe(id)` opens one without playing and returns its position,
+key, chords and the frets its notes use.
 
 ## Deploy
 
-Every push to `main` runs the engine tests, builds the page and publishes it to
+Every push to `main` syntax-checks both scripts, runs the engine tests, builds the page and publishes it to
 GitHub Pages (`.github/workflows/pages.yml`). The repository's Pages source must
 be set to "GitHub Actions" once, under Settings → Pages.
 

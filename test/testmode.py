@@ -42,7 +42,7 @@ with sync_playwright() as p:
     b.close()
     # microphone refused
     b = p.chromium.launch(executable_path=_env.CHROME, args=['--no-sandbox','--autoplay-policy=no-user-gesture-required','--deny-permission-prompts'])
-    pg = page(b); show(pg, '#test-on'); pg.check('#test-on', force=True); pg.wait_for_timeout(1500)
+    pg = page(b); show(pg, '#test-on'); pg.click('#test-on', force=True); pg.wait_for_timeout(1500)  # click, not check: the page unticks it at once when the microphone is refused
     print('microphone refused      :', 'checked' if pg.is_checked('#test-on') else 'unchecked', '|', pg.inner_text('#test-msg')[:70], '| play still works:', (pg.click('#play'), pg.wait_for_timeout(600), pg.inner_text('#play-label'))[2])
     b.close()
 print('ERRORS:', errors)
