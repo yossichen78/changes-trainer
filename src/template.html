@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Changes Trainer</title>
+<script>
+// Light or dark, if the player chose one, before the page paints. app.js keeps it in step afterwards.
+try { var t = (JSON.parse(localStorage.getItem('changes-trainer-v1')) || {}).theme; if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
@@ -1392,6 +1396,12 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
         <label class="tr-field">to <input type="number" id="trainer-to" min="40" max="260" step="1" aria-label="End tempo"></label>
         <label class="tr-field">by <input type="number" id="trainer-step" min="1" max="40" step="1" aria-label="Tempo change per loop"> each loop</label>
         <span id="trainer-status" role="status"></span>
+      </div>
+    </div>
+    <div class="sec">
+      <div class="sec-head"><h2 id="l-theme">Colours</h2></div>
+      <div class="seg" role="radiogroup" aria-labelledby="l-theme" data-key="theme">
+        <button type="button" role="radio" data-val="auto">Match my device</button><button type="button" role="radio" data-val="light">Light</button><button type="button" role="radio" data-val="dark">Dark</button>
       </div>
     </div>
     <div class="sec" data-test-mode>

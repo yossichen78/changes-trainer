@@ -33,6 +33,8 @@ One HTML file, two views switched by the address hash:
   (back, play, forward, stop, tempo, the current chord, the loop) is a bar
   fixed to the bottom of the window. Occasional jobs open in a sheet from the
   top bar: Tune (from the tune name), Saved, Sound, Help (keys and the tour).
+  The page follows the device's light or dark mode; Colours in the Sound sheet
+  fixes it to light or dark.
 - `#/course`: the course as a game (below), beside the same player cut down to
   what a step needs: the lesson card, the fretboard and the paper (no chart for
   one-chord steps). Under 1000 px the player comes first and the path follows.
@@ -183,7 +185,8 @@ the test out's result card, with every button on screen.
 
 `test/course.py` plays the adaptive course through (about five minutes, with a
 real 16-bar first pass on a drill and a real 32-bar pass on a tune),
-`test/brief.py` the brief and "I know this", and `test/tour.py` the warm-up.
+`test/brief.py` the brief and "I know this", `test/tour.py` the warm-up, and
+`test/theme.py` the light and dark switch.
 They use hooks the page reads only for tests: `window.__ctPassBars` sets how
 many bars a first pass lasts, `window.__ctLoopBars` how many bars practice
 plays before it speeds up, `window.__ctClock` speeds up practice time,

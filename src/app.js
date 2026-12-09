@@ -33,7 +33,7 @@
     material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth', pos: 5, span: 5,
     approach: 'none', domRule: 'chart', scalePicks: {}, style: 'auto',
     course: { cur: null, done: {} }, view: 'practice', helpSeen: false,
-    labels: 'deg', loop: null, tabFull: false,
+    labels: 'deg', loop: null, tabFull: false, theme: 'auto', // colours: the device's, or always light or dark
     vol: { click: 0.7, chords: 0.55, bass: 0.6, line: 0.7 }, custom: [],
     trainer: { on: false, from: 80, to: 140, step: 5 },
     exercises: [], exGone: [], exCurrent: null, templates: [], micLatency: null, repeat: 'continue',
@@ -82,6 +82,7 @@
     if (!['restart', 'connect'].includes(S.mode)) S.mode = 'restart';
     if (!['whole', 'half', 'quarter', 'eighth', 'triplet', 'sixteenth'].includes(S.subdiv)) S.subdiv = 'eighth';
     if (!['deg', 'note'].includes(S.labels)) S.labels = 'deg';
+    if (!['auto', 'light', 'dark'].includes(S.theme)) S.theme = 'auto';
     if (!['continue', 'same'].includes(S.repeat)) S.repeat = 'continue';
     if (!['none', 'below', 'enclosure'].includes(S.approach)) S.approach = 'none';
     if (!['auto', 'swing', 'bossa', 'ballad'].includes(S.style)) S.style = 'auto';
@@ -981,6 +982,12 @@
   }
 
   /* ---------- controls ---------- */
+
+  // 'auto' follows the device; 'light' and 'dark' override it. A line in the page's head does the same before first paint.
+  function applyTheme() {
+    if (S.theme === 'light' || S.theme === 'dark') document.documentElement.dataset.theme = S.theme;
+    else delete document.documentElement.dataset.theme;
+  }
 
   function syncControls() {
     if (S.material === 'triad' && S.startTone === 3) S.startTone = 0;
@@ -2985,6 +2992,7 @@
         if (key === 'subdiv') { S.swing = S.subdiv === 'swing'; if (S.swing) S.subdiv = 'eighth'; }
         if (key === 'repeat') { dropFutureLines(); syncControls(); describeLine(V.line || getLine(V.chorus)); saveState(); return; }
         if (key === 'domRule') { rescale(); return; }
+        if (key === 'theme') { applyTheme(); syncControls(); saveState(); return; }
         if (key === 'labels') { syncControls(); if (V.bar >= 0 && M.total) drawDots(M.an.bars[V.bar].chords[Math.max(0, V.ci)]); saveState(); return; }
         refresh(false);
       });
@@ -3170,6 +3178,7 @@
 
   function boot(restored) {
     loadState(restored);
+    applyTheme();
     measureBars();
     wireLayers();
     wirePaper();
