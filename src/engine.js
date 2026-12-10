@@ -488,7 +488,8 @@
   /*
    * opts: { material: 'arp'|'triad'|'scale', mode: 'restart'|'connect', startTone: 0..3,
    *         dir: 1|-1|2|-2, subdiv: 'whole'|'half'|'quarter'|'eighth'|'triplet'|'sixteenth', pos, span,
-   *         approach: 'none'|'below'|'enclosure' }
+   *         approach: 'none'|'below'|'enclosure', fromTone }
+   * fromTone: a connected line begins on the start tone of its first chord, not on the lowest (or highest) note in the position.
    * range: { from, to } bar indices, inclusive. state carries the connected line across choruses.
    *
    * approach (arpeggios and triads only) leads into every chord tone:
@@ -540,8 +541,14 @@
             slotDir = -slotDir;
             if (alternate) st.dir = slotDir; // turn round for the new chord; edges of the position still turn it too
           }
-          if (st.pitch == null) pitch = st.dir > 0 ? avail[0] : avail[avail.length - 1];
-          else {
+          if (st.pitch == null) {
+            pitch = st.dir > 0 ? avail[0] : avail[avail.length - 1];
+            if (opts.fromTone) { // begin on the chosen chord tone (the lowest one going up) instead of at the edge of the position
+              const pc = mod(ch.rootPc + (ch.arp[opts.startTone] != null ? ch.arp[opts.startTone] : 0), 12);
+              const cands = avail.filter((p) => mod(p, 12) === pc);
+              if (cands.length) pitch = st.dir > 0 ? cands[0] : cands[cands.length - 1];
+            }
+          } else {
             pitch = stepFrom(avail, st.pitch, st.dir);
             if (pitch == null) { st.dir = -st.dir; pitch = stepFrom(avail, st.pitch, st.dir); }
             if (pitch == null) pitch = avail[0];
@@ -1006,6 +1013,7 @@
     { id: 'drill-dom', title: 'One chord: G7', key: 'C', chart: 'G7 | % | % | %' },
     { id: 'drill-251', title: 'Major 2-5-1: Dm7 G7 Cmaj7', key: 'C', chart: 'Dm7 | G7 | Cmaj7 | %' },
     { id: 'drill-hdim', title: 'One chord: Dm7b5', key: 'Cm', chart: 'Dm7b5 | % | % | %' },
+    { id: 'drill-cm6', title: 'One chord: Cm6', key: 'Cm', chart: 'Cm6 | % | % | %' },
     { id: 'drill-m251', title: 'Minor 2-5-1: Dm7b5 G7 Cm6', key: 'Cm', chart: 'Dm7b5 | G7 | Cm6 | %' },
   ].map((d) => Object.assign({ beatsPerBar: 4, style: 'swing', drill: true }, d));
 

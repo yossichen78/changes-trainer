@@ -218,6 +218,24 @@ console.log('all assertions passed');
   console.log('lead-in notes:', lines, 'lines,', leadIns, 'lead-in notes,', fallbacks, 'fell back to another side (edge of the neck)');
 }
 
+// ---- a connected line can begin on a chosen chord tone
+{
+  const base = { material: 'arp', mode: 'connect', dir: 1, subdiv: 'eighth', pos: 5, span: 5, approach: 'none' };
+  for (const id of ['drill-251', 'drill-m251']) {
+    const an = E.analyze(E.DRILLS.find((d) => d.id === id), 0), first = an.bars[0].chords[0];
+    const plain = (tone) => E.generateLine(an, { from: 0, to: 3 }, Object.assign({ startTone: tone }, base)).notes.map((n) => n.pitch);
+    assert.deepStrictEqual(plain(2), plain(0), id + ': without fromTone the start tone changes nothing');
+    for (let tone = 0; tone < 4; tone++) {
+      const notes = E.generateLine(an, { from: 0, to: 3 }, Object.assign({ startTone: tone, fromTone: true }, base)).notes;
+      assert.strictEqual(E.mod(notes[0].pitch - first.rootPc, 12), first.arp[tone], id + ': starts on tone ' + tone);
+      assert.strictEqual(notes.length, 32, id + ': a note on every 8th');
+      assert.ok(notes.every((n) => n.f >= 4 && n.f <= 10), id + ': stays in the position');
+    }
+  }
+  assert.ok(E.DRILLS.some((d) => d.id === 'drill-cm6'), 'the Cm6 drill exists');
+  console.log('connected lines from a chord tone ok');
+}
+
 // ---- backing rhythms
 {
   const flat = (m) => [...m.entries()].flatMap(([t, evs]) => evs.map((e) => Object.assign({ t }, e)));

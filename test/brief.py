@@ -7,7 +7,7 @@ with sync_playwright() as p:
     b = p.chromium.launch(executable_path=_env.CHROME, args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
     for name, vp, touch in [('desktop', {'width': 1280, 'height': 800}, False), ('phone', {'width': 390, 'height': 844}, True)]:
         ctx = b.new_context(viewport=vp, has_touch=touch, is_mobile=touch)
-        ctx.add_init_script("window.__ctPassBars = 4")
+        ctx.add_init_script("window.__ctPassBars = 4; window.__ctNoDemo = true")
         pg = ctx.new_page()
         pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
         pg.on('pageerror', lambda e: errors.append('PAGEERROR ' + str(e)))
@@ -29,7 +29,7 @@ with sync_playwright() as p:
         pg.click('#b-up'); pg.click('#b-up'); pg.click('#b-up'); pg.wait_for_timeout(100)
         print(name, 'plus 3 times   :', pg.inner_text('#b-bpm'), 'bpm | saved base', base(), '| transport', pg.input_value('#tempo-num'))
         pg.click('#b-down'); pg.wait_for_timeout(100)
-        print(name, 'minus once     :', pg.inner_text('#b-bpm'), 'bpm | half-note base', base()['half'])
+        print(name, 'minus once     :', pg.inner_text('#b-bpm'), 'bpm | quarter-note base', base()['quarter'])
         pg.click('#b-start'); pg.wait_for_timeout(1200)
         print(name, 'brief Start    :', brief(), '| playing', playing(), '| tempo', pg.input_value('#tempo-num'), '| lesson-card skip shown', vis('#cs-prove'), '|', pg.inner_text('#cs-status'))
         # skip from the lesson card while it plays
@@ -48,14 +48,16 @@ with sync_playwright() as p:
         pg.click('#cs-leave'); pg.wait_for_timeout(300)
         print(name, 'back to path   : path', vis('#path'), '| lesson', vis('#course-strip'), '| transport', vis('#transport'))
         if not vis('#path') or vis('#course-strip') or vis('#transport'): errors.append(name + ': leaving a lesson did not show the path alone')
-        # skip from the path: pick step 6 there and use its button
-        pg.locator('.node[data-step]').nth(5).scroll_into_view_if_needed(); pg.locator('.node[data-step]').nth(5).click(); pg.wait_for_timeout(300)
+        # skip from the path: pick the unit's third step there and use its button
+        pg.locator('.node[data-step]').nth(2).scroll_into_view_if_needed(); pg.locator('.node[data-step]').nth(2).click(); pg.wait_for_timeout(300)
         pg.locator('button[data-act="prove"]:visible').first.click(); pg.wait_for_timeout(600)
         print(name, 'path skip      :', brief(), '|', saved())
         print(name, 'path marks     :', pg.locator('.node.known').count(), 'known nodes |', pg.locator('.node.known .node-k').first.inner_text() if pg.locator('.node.known').count() else '')
         # the brief's own way back, then a known step that is then played: its first pass counts, and a star replaces the mark
         pg.click('#b-back'); pg.wait_for_timeout(300)
         print(name, 'back from brief:', brief(), '| path', vis('#path'))
+        pg.click('.station[data-unit="maj"]'); pg.wait_for_timeout(300)  # the first unit again: all three of its steps are known by now
+        print(name, 'path marks     :', pg.locator('.node.known').count(), 'known nodes in the first unit')
         pg.locator('.node[data-step]').nth(1).click(); pg.wait_for_timeout(300)
         print(name, 'known step     : skip offered again', pg.locator('button[data-act="prove"]:visible').count(), '|', pg.inner_text('.detail .d-best'))
         pg.locator('button[data-act="start"]:visible').first.click(); pg.wait_for_timeout(400)

@@ -30,7 +30,7 @@
 
   const DEFAULTS = {
     songId: 'autumn-leaves', transpose: 0, tempo: 96, countIn: true, click24: false, swing: false,
-    material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth', pos: 5, span: 5,
+    material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth', pos: 5, span: 5, fromTone: false,
     approach: 'none', domRule: 'chart', scalePicks: {}, style: 'auto',
     course: { cur: null, done: {} }, view: 'practice', helpSeen: false,
     labels: 'deg', loop: null, tabFull: false, theme: 'auto', // colours: the device's, or always light or dark
@@ -80,6 +80,7 @@
     S.dir = [1, -1, 2, -2].includes(+S.dir) ? +S.dir : 1;
     if (!['tone', 'arp', 'triad', 'scale'].includes(S.material)) S.material = 'arp';
     if (!['restart', 'connect'].includes(S.mode)) S.mode = 'restart';
+    S.fromTone = S.fromTone === true; // a connected line begins on the start tone (the course sets this; choosing a mode by hand clears it)
     if (!['whole', 'half', 'quarter', 'eighth', 'triplet', 'sixteenth'].includes(S.subdiv)) S.subdiv = 'eighth';
     if (!['deg', 'note'].includes(S.labels)) S.labels = 'deg';
     if (!['auto', 'light', 'dark'].includes(S.theme)) S.theme = 'auto';
@@ -151,7 +152,7 @@
 
   const lineOpts = () => ({
     material: S.material, mode: S.mode, startTone: S.startTone, dir: S.dir, subdiv: S.subdiv, pos: S.pos, span: S.span,
-    approach: S.approach,
+    approach: S.approach, fromTone: S.fromTone,
   });
 
   function indexLine(L) {
@@ -392,7 +393,7 @@
     while (P.queue.length && P.queue[0].time <= now) { ev = P.queue.shift(); if (ev.beat) beat = true; }
     if (ev) showTick(ev.tick, ev.chorus, beat);
     const wall = performance.now();
-    if (P.wall) practiceTick(Math.min(0.5, (wall - P.wall) / 1000));
+    if (P.wall && CR.base !== 'demo') practiceTick(Math.min(0.5, (wall - P.wall) / 1000)); // a demo is listening, not practice
     P.wall = wall;
     if (S.course.cur) courseClock(now);
     P.raf = requestAnimationFrame(frame);
@@ -414,6 +415,7 @@
     if (!A.init()) { $('now-label').textContent = 'This browser has no Web Audio'; return; }
     if (!$('result').hidden) hideResult();
     if (S.course.cur && CR.phase === 'ask') { answer(ASK.view === 'slower' ? 'practise' : 'work'); return; } // Play at the question: practise this (in a set: on to the next)
+    if (S.course.cur && CR.phase === 'demo-end') { demoAct('start'); return; }
     if (S.course.cur && CR.phase === 'done') { newRun('practice'); CR.bpm = S.tempo; } // after a test out, Play keeps practising from this tempo
     const go = () => {
       if (P.playing) return;
@@ -426,7 +428,7 @@
       P.fresh = false; P.playing = true; P.queue.length = 0; P.wall = 0;
       V.stale = true; // the first tick replaces "Ready" or "Paused" even on the bar already shown
       P.tick = barOf(P.tick) * M.an.ticksPerBar;
-      P.countIn = S.countIn ? M.an.ticksPerBar : 0;
+      P.countIn = S.countIn || (S.course.cur && CR.phase === 'demo') ? M.an.ticksPerBar : 0; // each part of a demo is counted in
       P.nextTime = A.ctx.currentTime + 0.08;
       trainerStatus(); setPlayUI();
       P.timer = setInterval(pump, 25);
@@ -869,7 +871,7 @@
     const rhythm = { whole: 'whole notes', half: 'half notes', quarter: 'quarter notes', eighth: S.swing ? 'swing 8ths' : '8ths', triplet: '8th triplets', sixteenth: '16ths' }[S.subdiv];
     const turns = { '2': 'up on one chord, down on the next', '-2': 'down on one chord, up on the next' }[String(S.dir)];
     const how = S.mode === 'connect'
-      ? 'connected through the changes, ' + (turns || 'starting ' + (S.dir > 0 ? 'from the lowest note' : 'from the highest note'))
+      ? 'connected through the changes, ' + (turns || 'starting ' + (S.fromTone ? 'from the ' + ['root', '3rd', '5th', '7th'][S.startTone] : S.dir > 0 ? 'from the lowest note' : 'from the highest note'))
       : (S.material === 'tone' ? '' : 'from the ' + ['root', '3rd', '5th', '7th'][S.startTone] + ', ')
         + { '1': 'ascending', '-1': 'descending', '2': 'up on one chord, down on the next', '-2': 'down on one chord, up on the next' }[String(S.dir)];
     const lead = S.material === 'scale' ? '' : { below: ' with a half step below each note', enclosure: ' with an enclosure around each note' }[S.approach] || '';
@@ -1134,7 +1136,7 @@
 
   /* ---------- exercises: save, load, share ---------- */
 
-  const EX_FIELDS = ['transpose', 'tempo', 'swing', 'click24', 'countIn', 'material', 'mode', 'startTone', 'dir', 'subdiv', 'pos', 'span', 'repeat', 'approach', 'domRule', 'style'];
+  const EX_FIELDS = ['transpose', 'tempo', 'swing', 'click24', 'countIn', 'material', 'mode', 'startTone', 'dir', 'subdiv', 'pos', 'span', 'repeat', 'approach', 'domRule', 'style', 'fromTone'];
   const newExId = () => 'ex_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const num = (v, lo, hi, d) => (Number.isFinite(+v) ? clamp(Math.round(+v), lo, hi) : d);
   const oneOf = (v, list, d) => (list.includes(v) ? v : d);
@@ -1548,7 +1550,7 @@
 
   /* ---------- course: a graded path, one minute a step, progress kept ---------- */
 
-  const PAT0 = { material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'quarter', swing: false, approach: 'none', domRule: 'chart' };
+  const PAT0 = { material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'quarter', swing: false, approach: 'none', domRule: 'chart', fromTone: false };
   // [id, title, what to do and why, pattern settings that differ from PAT0]
   const CHORD_STEPS = [
     ['root', 'Play the root', 'Find every root inside these frets, low to high. The root is home: every other note is heard against it.', { material: 'tone', startTone: 0, subdiv: 'half' }],
@@ -1571,16 +1573,16 @@
     ['below', 'Half step below each note', 'Arpeggio in 8ths, with the note a half step below slipped in before each chord tone. The outside note leans into the chord tone after it.', { subdiv: 'eighth', approach: 'below' }],
     ['enclosure', 'Enclosures', 'Triplets: each chord tone is circled first, from the scale step above it and then the half step below it.', { subdiv: 'triplet', approach: 'enclosure' }],
   ];
-  // The same steps say something different once the chords move.
-  const CADENCE_TIPS = {
-    root: 'The three roots are the bass line of the cadence. Hear the pull from each one to the next.',
-    '3rd': 'Only the 3rds. One note a chord is enough to hear the changes go by.',
-    '7th': 'Only the 7ths. Each one falls a step to the 3rd of the next chord: that move is the sound of a 2-5-1.',
-    arp: 'Each chord\'s arpeggio up from its root. Look a bar ahead: know where the next root is before you need it.',
-    'arp-down': 'Each arpeggio from its highest root down.',
-    'arp-3': 'Each arpeggio from its 3rd. Lines through changes usually start here, not on the root.',
-    'arp-5': 'Each arpeggio from its 5th.',
-    'arp-7': 'Each arpeggio from its 7th, with the root right after it.',
+  // The same three steps say something different once the chords move.
+  const CAD_MAJOR = {
+    triad: 'Each chord\'s triad up from its root, a bar a chord. Look a bar ahead: know where the next root is before you need it.',
+    arp: 'Each chord\'s arpeggio up from its root. Listen for the 7th of one chord landing a step above the 3rd of the next.',
+    scale: 'Each chord\'s scale up from its root, in 8ths. All three are the same seven notes, started in different places.',
+  };
+  const CAD_MINOR = {
+    triad: CAD_MAJOR.triad,
+    arp: CAD_MAJOR.arp,
+    scale: 'Each chord\'s scale up from its root, in 8ths. Unlike the major cadence, the notes change from chord to chord: listen for which.',
   };
   const TUNE_TIPS = {
     root: 'The roots through the whole form. Learn where the tune goes before you decorate it.',
@@ -1590,25 +1592,50 @@
     'arp-connect': 'One line of arpeggio notes through the whole form: the nearest note of each new chord, turning at the edge of the position.',
     'scale-connect': 'One line of scale notes through the whole form.',
   };
-  const POSITIONS = [2, 7, 10, 12];             // the other four places the 2-5-1 in C sits; the course starts in position V
+  const POS_MAJOR = [2, 7, 10, 12];  // with position V, the five places the key of C sits on the neck (the CAGED shapes)
+  const POS_MINOR = [3, 8, 10, 12];  // and the key of C minor
   const KEYS = [5, 10, 3, 8, 1, 6, 11, 4, 9, 2, 7]; // semitones up from C, round the cycle of fourths
+  const TONES = ['root', '3rd', '5th', '7th'];
   const COURSE = (() => {
     const units = [];
-    const unit = (id, title, song, steps) => units.push({ id, title, steps: steps.map(([sid, t, tip, set, extra]) =>
-      Object.assign({ id: id + '/' + sid, title: t, tip, song, set: Object.assign({}, PAT0, set) }, extra)) });
+    // a unit's `extra` goes on every one of its steps (a position, say); a step's own fifth entry wins over it
+    const unit = (id, title, song, steps, extra) => units.push({ id, title, steps: steps.map(([sid, t, tip, set, ex]) =>
+      Object.assign({ id: id + '/' + sid, title: t, tip, song, set: Object.assign({}, PAT0, set) }, extra, ex)) });
     const only = (ids, tips) => ids.map((id) => CHORD_STEPS.concat(CONNECT_STEPS, LEAD_STEPS).find((x) => x[0] === id))
       .map((x) => (tips && tips[x[0]] ? [x[0], x[1], tips[x[0]], x[3]] : x));
-    const one = ['3rd', '7th', 'triad', 'arp', 'scale', 'arp-down', 'arp-3', 'arp-5', 'arp-7']; // after the first chord, the root and 5th come with the triad
-    const cadence = ['root', '3rd', '7th', 'arp', 'arp-down', 'arp-3', 'arp-5', 'arp-7', 'scale', 'arp-connect', 'scale-connect'];
-    unit('maj', 'One major chord', 'drill-maj', CHORD_STEPS);
-    unit('min', 'One minor chord', 'drill-min', only(one));
-    unit('dom', 'One dominant chord', 'drill-dom', only(one));
-    unit('251', 'Major 2-5-1', 'drill-251', only(cadence, Object.assign({}, CADENCE_TIPS, {
-      scale: 'Each chord\'s scale up from its root, in 8ths. All three are the same seven notes, started in different places.' })));
-    unit('hdim', 'One half-diminished chord', 'drill-hdim', only(['3rd', '5th'].concat(one.slice(1)), {
-      '5th': 'Only the flat 5th. It is the one note that separates this chord from a plain minor 7th.' }));
-    unit('m251', 'Minor 2-5-1', 'drill-m251', only(cadence, Object.assign({}, CADENCE_TIPS, {
-      scale: 'Each chord\'s scale up from its root, in 8ths. Unlike the major cadence, the notes change from chord to chord: listen for which.' })));
+    const three = (tips) => only(['triad', 'arp', 'scale'], tips); // from the root: triad, arpeggio, scale
+
+    // Modules 1 and 2: position V, each chord from its root, then the cadence
+    unit('maj', 'Cmaj7', 'drill-maj', three());
+    unit('min', 'Dm7', 'drill-min', three());
+    unit('dom', 'G7', 'drill-dom', three());
+    unit('251', 'The major 2-5-1', 'drill-251', three(CAD_MAJOR));
+    unit('hdim', 'Dm7♭5', 'drill-hdim', three({
+      triad: 'Root, flat 3rd and flat 5th: a diminished triad. The flat 5th is the one note that separates this chord from a plain minor.' }));
+    unit('cm6', 'Cm6', 'drill-cm6', three({
+      arp: 'Root, flat 3rd, 5th and 6th. The 6th, not a 7th, is what makes the minor tonic sound settled.' }));
+    unit('m251', 'The minor 2-5-1', 'drill-m251', three(CAD_MINOR));
+
+    // Modules 3 to 6: the same three steps in the other four positions. Each unit sets its position.
+    const upTheNeck = (prefix, name, song, positions, tips) => positions.forEach((p) =>
+      unit(prefix + '-p' + p, name + ', position ' + ROMAN[p], song, three(tips), { pos: p }));
+    upTheNeck('cg-maj', 'Cmaj7', 'drill-maj', POS_MAJOR);
+    upTheNeck('cg-min', 'Cm6', 'drill-cm6', POS_MINOR);
+    upTheNeck('pos-251', 'Major 2-5-1', 'drill-251', POS_MAJOR, CAD_MAJOR);
+    upTheNeck('pos-m251', 'Minor 2-5-1', 'drill-m251', POS_MINOR, CAD_MINOR);
+
+    // Modules 7 and 8: one unbroken line through the cadence, begun on each chord tone in turn
+    const con = { mode: 'connect', subdiv: 'eighth' };
+    const fromTip = [
+      'No restarts: begin on the root, keep going up, take the nearest note of the new chord at each change, and turn at the edge of the position. This is what playing through changes means.',
+      'The same unbroken line, begun on the 3rd. Lines through changes usually start here, not on the root.',
+      'Begun on the 5th. A different first note sends the whole line through different notes.',
+      'Begun on the 7th, with the root right after it.',
+    ];
+    [['con-251', 'Connected through the major 2-5-1', 'drill-251'], ['con-m251', 'Connected through the minor 2-5-1', 'drill-m251']].forEach(([id, title, song]) =>
+      unit(id, title, song, TONES.map((tn, k) => ['from-' + tn, 'Connected arpeggios from the ' + tn, fromTip[k], Object.assign({ startTone: k, fromTone: true }, con)])
+        .concat([['scales', 'Connected scales', 'One unbroken line of scale notes through the changes, begun on the root.', Object.assign({ material: 'scale', fromTone: true }, con)]])));
+
     const drills = [['drill-maj', 'Cmaj7'], ['drill-min', 'Dm7'], ['drill-dom', 'G7'], ['drill-hdim', 'Dm7♭5'], ['drill-251', 'major 2-5-1'], ['drill-m251', 'minor 2-5-1']];
     unit('lead', 'Approach notes and enclosures', null, drills.flatMap(([song, name]) =>
       LEAD_STEPS.map(([sid, t, tip, set]) => [sid + '-' + song.slice(6), t + ' · ' + name, tip, set, { song }])));
@@ -1629,14 +1656,7 @@
       ['girl-from-ipanema', 'The Girl from Ipanema'], ['all-the-things', 'All the Things You Are'], ['blues-for-alice', 'Blues for Alice'],
       ['stella-by-starlight', 'Stella by Starlight'], ['donna-lee', 'Donna Lee']]
       .forEach(([song, title]) => unit('tune-' + song, title, song, tune));
-    // The whole neck: the cadences in the other positions (a step sets `pos`), then in the other keys (a step sets `transpose`).
-    const con = { mode: 'connect', subdiv: 'eighth' };
-    [['251', 'Major', 'drill-251'], ['m251', 'Minor', 'drill-m251']].forEach(([id, name, song]) => {
-      unit('pos-' + id, name + ' 2-5-1 up the neck', song, POSITIONS.flatMap((p) => [
-        ['arp-p' + p, 'Arpeggios · position ' + ROMAN[p], 'Frets ' + p + ' to ' + (p + 4) + '. The same three chords, with new shapes under the fingers. Find each root first.', {}, { pos: p }],
-        ['connect-p' + p, 'Connect the arpeggios · position ' + ROMAN[p], 'Frets ' + p + ' to ' + (p + 4) + ', as one unbroken line.', con, { pos: p }],
-      ]));
-    });
+    // Every key: the connected line in the other eleven keys. Each step sets `transpose`.
     [['251', 'Major', 'drill-251'], ['m251', 'Minor', 'drill-m251']].forEach(([id, name, song]) => {
       const drill = E.DRILLS.find((d) => d.id === song);
       unit('keys-' + id, name + ' 2-5-1 in every key', song, KEYS.map((t) => {
@@ -1646,19 +1666,38 @@
     });
     return units;
   })();
-  // The path: five chapters of units. A step's number and "next" follow this order.
+  // The path: modules of units. A step's number and "next" follow this order. A module's `demo` is its end result, played
+  // before its first step: [step id, bars] in turn.
   const UNIT = {};
   COURSE.forEach((u) => { UNIT[u.id] = u; });
+  const each = (prefix, positions, step, bars) => positions.map((p) => [prefix + '-p' + p + '/' + step, bars]);
   const CHAPTERS = [
-    { title: 'The major key', blurb: 'Three chords one at a time, then together: the major 2-5-1.', units: ['maj', 'min', 'dom', '251'] },
-    { title: 'The minor key', blurb: 'The half-diminished chord, then the minor 2-5-1.', units: ['hdim', 'm251'] },
-    { title: 'Colour', blurb: 'Approach notes, enclosures, and other scales on the 2-5-1s.', units: ['lead', 'colours'] },
-    { title: 'Tunes', tunes: true, blurb: 'Nine standards, from Autumn Leaves to Donna Lee.', units: COURSE.filter((u) => u.id.indexOf('tune-') === 0).map((u) => u.id) },
-    { title: 'The whole neck', blurb: 'The 2-5-1s in four more positions, then in the other eleven keys.', units: ['pos-251', 'pos-m251', 'keys-251', 'keys-m251'] },
+    { id: 'm1', title: 'Major 2-5-1, position V', blurb: 'Each chord from its root: triad, arpeggio, scale. Then the three chords together.',
+      units: ['maj', 'min', 'dom', '251'], demo: [['251/triad', 4], ['251/arp', 4], ['251/scale', 4]] },
+    { id: 'm2', title: 'Minor 2-5-1, position V', blurb: 'The two new chords from their roots, then the minor cadence.',
+      units: ['hdim', 'cm6', 'm251'], demo: [['m251/triad', 4], ['m251/arp', 4], ['m251/scale', 4]] },
+    { id: 'm3', title: 'The major chord in every position', blurb: 'Cmaj7 in the other four CAGED positions: triad, arpeggio, scale.',
+      units: POS_MAJOR.map((p) => 'cg-maj-p' + p), demo: each('cg-maj', POS_MAJOR, 'arp', 2) },
+    { id: 'm4', title: 'The minor chord in every position', blurb: 'Cm6 in the other four CAGED positions: triad, arpeggio, scale.',
+      units: POS_MINOR.map((p) => 'cg-min-p' + p), demo: each('cg-min', POS_MINOR, 'arp', 2) },
+    { id: 'm5', title: 'Major 2-5-1 in every position', blurb: 'The cadence in the other four positions.',
+      units: POS_MAJOR.map((p) => 'pos-251-p' + p), demo: each('pos-251', POS_MAJOR, 'arp', 4) },
+    { id: 'm6', title: 'Minor 2-5-1 in every position', blurb: 'The minor cadence in the other four positions.',
+      units: POS_MINOR.map((p) => 'pos-m251-p' + p), demo: each('pos-m251', POS_MINOR, 'arp', 4) },
+    { id: 'm7', title: 'Major 2-5-1, connected through the changes', blurb: 'One unbroken line in position V, begun on the root, the 3rd, the 5th and the 7th.',
+      units: ['con-251'], demo: [['con-251/from-root', 4], ['con-251/from-3rd', 4], ['con-251/scales', 4]] },
+    { id: 'm8', title: 'Minor 2-5-1, connected through the changes', blurb: 'The same unbroken lines through the minor cadence.',
+      units: ['con-m251'], demo: [['con-m251/from-root', 4], ['con-m251/from-3rd', 4], ['con-m251/scales', 4]] },
+    { id: 'colour', title: 'Colour', blurb: 'Approach notes, enclosures, and other scales on the 2-5-1s.',
+      units: ['lead', 'colours'], demo: [['lead/enclosure-251', 4], ['colours/alt-connect', 4], ['colours/m-all', 4]] },
+    { id: 'tunes', title: 'Tunes', tunes: true, blurb: 'Nine standards, from Autumn Leaves to Donna Lee.',
+      units: COURSE.filter((u) => u.id.indexOf('tune-') === 0).map((u) => u.id), demo: [['tune-autumn-leaves/arp-connect', 8]] },
+    { id: 'keys', title: 'Every key', blurb: 'The connected line in the other eleven keys, round the cycle of fourths.',
+      units: ['keys-251', 'keys-m251'], demo: [['keys-251/key-5', 4], ['keys-251/key-10', 4], ['keys-251/key-3', 4]] },
   ];
   CHAPTERS.forEach((c, ci) => { c.n = ci + 1; c.list = c.units.map((id) => UNIT[id]); c.list.forEach((u) => { u.ch = c; }); });
   // What each starting door marks as skipped. Nothing is locked: this only moves "next up".
-  const DOOR_SKIP = { new: [], arps: ['maj', 'min', 'dom', 'hdim'], tunes: CHAPTERS.slice(0, 3).flatMap((c) => c.units) };
+  const DOOR_SKIP = { new: [], arps: ['maj', 'min', 'dom', 'hdim', 'cm6'], tunes: CHAPTERS.slice(0, CHAPTERS.findIndex((c) => c.tunes)).flatMap((c) => c.units) };
   const PATH = CHAPTERS.flatMap((c) => c.list);
   const STEPS = PATH.flatMap((u, ui) => u.steps.map((st, si) => Object.assign(st, { unit: u, un: ui + 1, sn: si + 1 })));
   const clockRate = () => (window.__ctClock > 0 ? window.__ctClock : 1); // tests speed up practice time with this
@@ -1714,9 +1753,9 @@
   // Course state, checked field by field. A save without base tempos gets the defaults.
   function sanitizeCourse() {
     const raw = S.course && typeof S.course === 'object' ? S.course : {};
-    const cz = raw.v === 3 ? raw : {}; // the course was rebuilt at v3: progress saved before it starts over
+    const cz = raw.v === 4 ? raw : {}; // the course was rebuilt into modules at v4: progress saved before it starts over
     const C = {
-      v: 3, cur: typeof cz.cur === 'string' && STEPS.some((x) => x.id === cz.cur) ? cz.cur : null, done: {},
+      v: 4, cur: typeof cz.cur === 'string' && !cz.demoing && STEPS.some((x) => x.id === cz.cur) ? cz.cur : null, done: {}, seen: {},
       place: ['new', 'arps', 'tunes'].includes(cz.place) ? cz.place : null, skip: {},
       pts: clamp(Math.round(+cz.pts) || 0, 0, 1e7), acc: clamp(+cz.acc || 0, 0, 60),
       goal: [5, 10, 15].includes(+cz.goal) ? +cz.goal : 5, days: {}, streak: { n: 0, last: null }, warm: {},
@@ -1738,6 +1777,7 @@
     const pz = cz.prac && typeof cz.prac === 'object' ? cz.prac : null;
     if (pz && pz.id === C.cur && Number.isFinite(+pz.bpm)) C.prac = { id: pz.id, bpm: clamp(Math.round(+pz.bpm), BASE_LO, 260) };
     if (cz.skip && typeof cz.skip === 'object') Object.keys(cz.skip).forEach((u) => { if (UNIT[u] && cz.skip[u]) C.skip[u] = true; });
+    if (cz.seen && typeof cz.seen === 'object') CHAPTERS.forEach((c) => { if (cz.seen[c.id]) C.seen[c.id] = true; }); // modules whose demo has played
     if (cz.days && typeof cz.days === 'object') Object.keys(cz.days).filter((k) => /^\d{4}-\d{2}-\d{2}$/.test(k)).sort().slice(-60)
       .forEach((k) => { const s = +cz.days[k]; if (s > 0) C.days[k] = Math.min(s, 86400); });
     const sk = cz.streak && typeof cz.streak === 'object' ? cz.streak : {};
@@ -1773,12 +1813,79 @@
     else if (C.keyed || (st && S.songId !== st.song)) { S.transpose = 0; C.keyed = false; }
   }
 
+  /* ---------- the demo: each module opens by playing its end result, so a player who can already do it skips the module ---------- */
+  // CR.demo: { ch, items: [[step id, bars]], i, then (the step the player was opening) } while a demo plays or its card shows.
+  const demoOff = () => window.__ctNoDemo === true; // tests of single steps turn the demos off
+  const needsDemo = (st) => !demoOff() && !CR.set && !S.course.seen[st.unit.ch.id];
+  const chapterSkipped = (ch) => ch.list.every((u) => S.course.skip[u.id]);
+  function startDemo(ch, then) {
+    hideDemo(); hideBrief(); hideAsk(); hideResult();
+    CR.set = null;
+    CR.demo = { ch, items: ch.demo, i: 0, then: then || ch.list[0].steps[0].id };
+    S.course.seen[ch.id] = true; S.course.demoing = true;
+    demoPart();
+    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' }); // from a Start far down the path, up to the lesson
+  }
+  function demoPart() {
+    const D = CR.demo;
+    startStep(D.items[D.i][0], { phase: 'demo' });
+    play();
+    if (A.bus && A.bus.line && !(S.vol.line >= 0.5)) A.setVol('line', 0.8); // a demo is heard even if the player keeps the line quiet; their setting is untouched
+  }
+  function demoNext() {
+    const D = CR.demo;
+    if (!D) return;
+    D.i++;
+    if (D.i < D.items.length) demoPart(); else showDemo();
+  }
+  // The card after a demo (or when it is skipped): start the module, skip it, or hear it again.
+  function showDemo() {
+    const D = CR.demo;
+    if (!D) return;
+    CR.phase = 'done'; stop(); CR.phase = 'demo-end';
+    $('dm-where').textContent = 'Module ' + D.ch.n + ' of ' + CHAPTERS.length;
+    $('dm-head').textContent = D.ch.title;
+    $('dm-tip').textContent = 'That is where this module ends. If you can already play it at that tempo, skip the module. If not, it takes you there one step at a time.';
+    $('dm-skip').textContent = chapterSkipped(D.ch) ? 'Keep it skipped' : 'I can play this: skip the module';
+    $('demo').hidden = false;
+    document.body.classList.add('result-on', 'brief-on');
+    courseStrip();
+    window.scrollTo({ top: 0, behavior: reduceMotion ? 'auto' : 'smooth' });
+    $('dm-start').focus({ preventScroll: true });
+  }
+  function hideDemo() {
+    if ($('demo').hidden) return;
+    $('demo').hidden = true;
+    document.body.classList.remove('brief-on');
+    if ($('result').hidden && $('ask').hidden && $('brief').hidden) document.body.classList.remove('result-on');
+    fbCheck();
+  }
+  function endDemo() { CR.demo = null; delete S.course.demoing; hideDemo(); }
+  function demoAct(which) {
+    const D = CR.demo;
+    if (!D) return;
+    if (which === 'again') { hideDemo(); D.i = 0; demoPart(); return; }
+    endDemo();
+    if (which === 'start') { if (chapterSkipped(D.ch)) skipModule(D.ch, false); startStep(D.then, { play: true }); return; } // starting a skipped module brings it back
+    skipModule(D.ch, true);
+    const next = STEPS.slice(STEPS.indexOf(D.ch.list[D.ch.list.length - 1].steps.slice(-1)[0]) + 1).find((x) => !S.course.skip[x.unit.id]);
+    if (next) startStep(next.id, { play: true }); else leaveStep();
+  }
+  // Skipping a module marks its units as skipped, as a starting door does: nothing is locked, "next up" moves past it.
+  function skipModule(ch, on) {
+    ch.list.forEach((u) => { if (on) S.course.skip[u.id] = true; else delete S.course.skip[u.id]; });
+    S.course.seen[ch.id] = true;
+    saveState();
+  }
+
   // Set the page up for one step: its tune, its pattern, the player's base tempo. The position and key stay yours unless the step sets them.
-  // opts: play (open on the brief, or start a test out), phase ('test'), unit (for a test out), practice (resume practice at this bpm).
+  // opts: play (open on the brief, or start a test out), phase ('test' or 'demo'), unit (for a test out), practice (resume practice at this bpm).
   function startStep(id, opts) {
     const o = opts || {};
     const st = STEPS.find((x) => x.id === id);
     if (!st) return;
+    if (o.play && !o.phase && needsDemo(st)) { startDemo(st.unit.ch, st.id); return; } // a module opens with its demo
+    if (o.phase !== 'demo' && CR.demo) endDemo();
     hideResult(); hideAsk();
     CR.phase = 'done'; // so stopping does not reset a run that is about to be replaced
     stop();
@@ -1791,7 +1898,7 @@
     S.course.prac = o.practice ? { id: st.id, bpm: o.practice } : null;
     newRun(o.phase || (o.practice ? 'practice' : 'pass'));
     CR.unit = o.unit || null;
-    S.tempo = CR.phase === 'test' ? targets(st)[1] : o.practice || baseOf(st);
+    S.tempo = CR.phase === 'test' || CR.phase === 'demo' ? targets(st)[1] : o.practice || baseOf(st); // a demo plays at the two-star tempo
     CR.bpm = S.tempo;
     saveState();
     $('song').value = S.songId;
@@ -1813,7 +1920,7 @@
     if ($('brief').hidden) return;
     $('brief').hidden = true;
     document.body.classList.remove('brief-on');
-    if ($('result').hidden && $('ask').hidden) document.body.classList.remove('result-on');
+    if ($('result').hidden && $('ask').hidden && $('demo').hidden) document.body.classList.remove('result-on');
     fbCheck();
   }
   const passWords = () => (!M.an ? '' : M.song.drill ? PASS_TIMES + ' times through' : 'Once through the form, ' + M.an.bars.length + ' bars,');
@@ -1982,8 +2089,10 @@
     CR.hist.push({ from: CR.barT, to: time, bpm: Math.min(CR.barBpm, S.tempo) });
     if (CR.hist.length > 4) CR.hist.shift();
     CR.barT = time;
-    if (CR.hist.length === 4) CR.checks.push({ at: time, from: CR.hist[0].from, to: time, bpm: Math.min.apply(null, CR.hist.map((h) => h.bpm)) });
-    if (CR.phase === 'pass') {
+    if (CR.hist.length === 4 && CR.base !== 'demo') CR.checks.push({ at: time, from: CR.hist[0].from, to: time, bpm: Math.min.apply(null, CR.hist.map((h) => h.bpm)) });
+    if (CR.phase === 'demo') { // the app is playing, not the player: nothing is held or earned
+      if (CR.demo && CR.bars >= (window.__ctDemoBars > 0 ? window.__ctDemoBars : CR.demo.items[CR.demo.i][1])) { CR.phase = 'ending'; CR.checks.push({ at: time, end: 'demo' }); }
+    } else if (CR.phase === 'pass') {
       if (CR.bars >= passBars()) { CR.phase = 'ending'; CR.checks.push({ at: time, end: 'pass' }); }
     } else if (CR.phase === 'practice') {
       if (CR.bars % loopBars() === 0) { S.tempo = Math.min(260, S.tempo + PRAC_INC); showTempo(); S.course.prac = { id: S.course.cur, bpm: S.tempo }; saveState(); }
@@ -2006,6 +2115,7 @@
     while (CR.checks.length && now >= CR.checks[0].at + lag) {
       const c = CR.checks.shift(), st = curStep();
       if (!st) return;
+      if (c.end === 'demo') { demoNext(); return; }
       if (c.end === 'pass') { finishPass(); return; }
       if (c.end === 'test') { finishTest(); return; }
       const acc = T.on ? windowAcc(c.from, c.to) : null;
@@ -2172,6 +2282,8 @@
     switch (CR.phase) {
       case 'test': return P.playing ? 'Test out at ' + t[1] + ' bpm: bar ' + Math.min(4, holdN + 1) + ' of 4' : 'Test out: 4 bars of the hardest step at ' + t[1] + ' bpm' + mic + '.';
       case 'ask': return 'How was that?';
+      case 'demo': return 'Demo at ' + S.tempo + ' bpm' + (CR.demo && CR.demo.items.length > 1 ? ', part ' + (CR.demo.i + 1) + ' of ' + CR.demo.items.length : '') + '.';
+      case 'demo-end': return '';
       case 'practice': return P.playing ? 'Practice at ' + S.tempo + ' bpm, ' + PRAC_INC + ' faster each time round.' + nextStar
         : 'Practice at ' + S.tempo + ' bpm. Press Play to carry on.';
       case 'ending': return 'One moment.';
@@ -2227,7 +2339,7 @@
   const needPlacement = () => !S.course.place && !Object.keys(S.course.done).length;
   const warmDone = () => QUESTS.filter((q) => S.course.warm[q.id]).length;
 
-  // The path: a warm-up station until it is done, then five chapters of stations. Rebuilt when progress changes, not on every control.
+  // The path: a warm-up station until it is done, then the modules and their stations. Rebuilt when progress changes, not on every control.
   function renderCourse() {
     paintGame();
     const doors = needPlacement();
@@ -2261,10 +2373,16 @@
       if (skipped) cm.textContent = 'Skipped';
       else if (got) cm.append(star(true, 'tiny'), document.createTextNode(String(got)));
       hd.append(el('span', 'chap-n', String(ch.n)), el('span', 'chap-t', ch.title), cm, el('span', 'caret'));
-      hd.setAttribute('aria-label', 'Chapter ' + ch.n + ', ' + ch.title + (skipped ? ', skipped' : ', ' + got + ' of ' + max + ' stars'));
+      hd.setAttribute('aria-label', 'Module ' + ch.n + ', ' + ch.title + (skipped ? ', skipped' : ', ' + got + ' of ' + max + ' stars'));
       sec.append(hd);
       if (open) {
         sec.append(el('p', 'chap-b', ch.blurb));
+        // the module's first row: hear where it ends, and skip it if that is already easy
+        const row = el('div', 'mod-row');
+        const dm = el('button', 'link-btn', 'Hear where it ends'); dm.type = 'button'; dm.dataset.act = 'demo'; dm.dataset.ch = ch.id;
+        const sk = el('button', 'link-btn', skipped ? 'Bring this module back' : 'Skip this module'); sk.type = 'button'; sk.dataset.act = 'skipmod'; sk.dataset.ch = ch.id;
+        row.append(dm, sk);
+        sec.append(row);
         const ol = el('ol', 'stations');
         ch.list.forEach((u) => ol.append(stationEl(u, nu, cur)));
         sec.append(ol);
@@ -2348,7 +2466,7 @@
     if (!st) hideAsk();
     $('course-strip').hidden = !st;
     document.body.classList.toggle('in-step', !!st || !!CR.setEnd);
-    document.body.classList.toggle('no-chart', !!st && ['drill-maj', 'drill-min', 'drill-dom', 'drill-hdim'].includes(st.song)); // one chord needs no chart
+    document.body.classList.toggle('no-chart', !!st && ['drill-maj', 'drill-min', 'drill-dom', 'drill-hdim', 'drill-cm6'].includes(st.song)); // one chord needs no chart
     showPaper();
     $('cs-expand').hidden = S.view === 'course'; // on the Practice page it is the way back to the course; from the course, Practice in the top bar opens the full tool
     $('cs-leave').textContent = S.view === 'course' ? 'Course' : 'Leave the course';
@@ -2378,6 +2496,15 @@
     $('cs-mark-t').textContent = narrow ? 'More practice' : marked ? 'Marked for more practice' : 'Mark for more practice';
     $('cs-mark').title = marked ? 'Marked for more practice: today\'s set will bring it back. Press to clear.' : 'Mark for more practice: today\'s set will bring it back';
     $('cs-setstop').hidden = !set;
+    const D = CR.demo;
+    $('course-strip').classList.toggle('demoing', !!D);
+    $('cs-demoskip').hidden = !D || CR.phase === 'demo-end';
+    if (D) { // the app is playing the module's end result: nothing to press but the way out
+      $('cs-unit').textContent = 'Module ' + D.ch.n + ', ' + D.ch.title;
+      $('cs-title').textContent = 'Demo: where this module ends';
+      $('cs-tip').textContent = 'Listen and watch. ' + st.unit.title + ': ' + st.title.replace(/^Play the /, '').replace(/^./, (c) => c.toLowerCase()) + '. Your turn comes after.';
+      ['cs-prove', 'cs-next', 'cs-slower', 'cs-mark', 'cs-setstop'].forEach((id) => { $(id).hidden = true; });
+    }
     paintTrack();
   }
   // The tempo track: the three star targets on a line from the base tempo, the best tempo held, and the tempo now.
@@ -2416,7 +2543,7 @@
     if ($('ask').hidden) return;
     $('ask').hidden = true;
     document.body.classList.remove('ask-on');
-    if ($('result').hidden && $('brief').hidden) document.body.classList.remove('result-on');
+    if ($('result').hidden && $('brief').hidden && $('demo').hidden) document.body.classList.remove('result-on');
     fbCheck();
   }
   function showAsk(view) {
@@ -2608,7 +2735,7 @@
     startStep(id, {});
     const notes = getLine(P.base || 0).notes;
     return { id, unit: curStep().unit.title, title: curStep().title, song: S.songId, pos: S.pos, transpose: S.transpose, key: E.keyNameFor(M.song, S.transpose),
-      bars: M.an.bars.length, notes: notes.length, frets: [Math.min.apply(null, notes.map((n) => n.f)), Math.max.apply(null, notes.map((n) => n.f))],
+      bars: M.an.bars.length, notes: notes.length, first: notes.length ? ['root', '3rd', '5th', '7th'][M.an.bars[0].chords[0].arp.indexOf(E.mod(notes[0].pitch - M.an.bars[0].chords[0].rootPc, 12))] || 'other' : null, frets: [Math.min.apply(null, notes.map((n) => n.f)), Math.max.apply(null, notes.map((n) => n.f))],
       chords: Array.from(new Set(M.an.bars.flatMap((b) => b.chords.map(chordText)))).join(' ') };
   };
   window.__ctSetPlan = () => buildSet().map((it) => it.id + ' at ' + baseOf(it.st) + ' bpm: ' + it.why); // for tests: what a set would pick now
@@ -2693,6 +2820,8 @@
   function leaveStep() {
     const moved = S.course.home != null || S.course.keyed;
     S.course.cur = null; S.course.prac = null; CR.set = null;
+    if (CR.demo) { const to = STEPS.find((x) => x.id === CR.demo.then); if (to) { UI.open = to.unit.id; UI.sel = to.id; } }
+    endDemo(); S.fromTone = false;
     hideResult(); hideAsk(); hideBrief(); stop();
     courseHome(null);
     saveState();
@@ -2710,6 +2839,13 @@
       if (act === 'unit') { UI.open = UI.open === b.dataset.unit ? '' : b.dataset.unit; UI.sel = null; renderCourse(); refocus('[data-unit="' + b.dataset.unit + '"].station'); return; }
       if (act === 'step') { UI.sel = b.dataset.step; renderCourse(); refocus('.node[data-step="' + b.dataset.step + '"]'); return; }
       if (CR.set) endSet(true);
+      if (act === 'demo' || act === 'skipmod') {
+        const ch = CHAPTERS.find((c) => c.id === b.dataset.ch);
+        if (act === 'skipmod') { skipModule(ch, !chapterSkipped(ch)); UI.open = null; renderCourse(); return; }
+        const steps = ch.list.flatMap((u) => u.steps);
+        startDemo(ch, (steps.find((x) => !rec(x.id)) || steps[0]).id); // after it, Start goes to the module's first step not yet played
+        return;
+      }
       if (act === 'start') startStep(b.dataset.step, { play: true, scroll: true });
       if (act === 'prove') knowStep(b.dataset.step);
       if (act === 'test') { const u = UNIT[b.dataset.unit]; startStep(hardest(u).id, { phase: 'test', unit: u.id, play: true, scroll: true }); }
@@ -2725,6 +2861,11 @@
     $('b-skip').addEventListener('click', () => { if (S.course.cur) knowStep(S.course.cur); });
     $('b-start').addEventListener('click', () => { hideBrief(); play(); });
     $('b-back').addEventListener('click', leaveStep);
+    $('dm-back').addEventListener('click', leaveStep);
+    $('dm-start').addEventListener('click', () => demoAct('start'));
+    $('dm-skip').addEventListener('click', () => demoAct('skip'));
+    $('dm-again').addEventListener('click', () => demoAct('again'));
+    $('cs-demoskip').addEventListener('click', showDemo);
     // Course in the top bar is the path: pressed while a lesson is open on the course page, it goes back to it
     document.querySelector('.views a[data-view="course"]').addEventListener('click', () => { if (S.view === 'course' && S.course.cur) leaveStep(); });
     $('b-down').addEventListener('click', () => nudgeBase(-1));
@@ -2751,7 +2892,7 @@
     $('course-reset').addEventListener('click', (e) => {
       if (Date.now() - armed > 4000) { armed = Date.now(); e.target.textContent = 'Tap again to erase progress'; setTimeout(() => { e.target.textContent = 'Reset progress'; }, 4000); return; }
       armed = 0; e.target.textContent = 'Reset progress';
-      Object.assign(S.course, { done: {}, skip: {}, place: null, pts: 0, acc: 0, warm: {}, base: Object.assign({}, DOOR_BPM.new), prac: null, cur: null, days: {}, streak: { n: 0, last: null }, home: null, keyed: false });
+      Object.assign(S.course, { done: {}, skip: {}, place: null, pts: 0, acc: 0, warm: {}, seen: {}, base: Object.assign({}, DOOR_BPM.new), prac: null, cur: null, days: {}, streak: { n: 0, last: null }, home: null, keyed: false });
       UI.open = null; UI.sel = null; UI.chaps = {};
       saveState(); renderCourse();
     });
@@ -2880,7 +3021,7 @@
 
   /* ---------- pattern templates: the pattern settings, for any tune ---------- */
 
-  const TPL_FIELDS = ['material', 'mode', 'startTone', 'dir', 'subdiv', 'swing', 'approach', 'domRule'];
+  const TPL_FIELDS = ['material', 'mode', 'startTone', 'dir', 'subdiv', 'swing', 'approach', 'domRule', 'fromTone'];
   const STARTERS = [
     { id: 'tp_s1', name: 'Arpeggios up from the root, 8ths', material: 'arp', mode: 'restart', startTone: 0, dir: 1, subdiv: 'eighth' },
     { id: 'tp_s2', name: 'Arpeggios up from the 3rd, 8ths', material: 'arp', mode: 'restart', startTone: 1, dir: 1, subdiv: 'eighth' },
@@ -3091,6 +3232,7 @@
         if (key === 'repeat') { dropFutureLines(); syncControls(); describeLine(V.line || getLine(V.chorus)); saveState(); return; }
         if (key === 'domRule') { rescale(); return; }
         if (key === 'theme') { applyTheme(); syncControls(); saveState(); return; }
+        if (key === 'mode') S.fromTone = false;
         if (key === 'labels') { syncControls(); if (V.bar >= 0 && M.total) drawDots(M.an.bars[V.bar].chords[Math.max(0, V.ci)]); saveState(); return; }
         refresh(false);
       });

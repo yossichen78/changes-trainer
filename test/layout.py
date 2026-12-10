@@ -98,7 +98,7 @@ with sync_playwright() as p:
     ALL_ON = "(sel) => [...document.querySelectorAll(sel)].filter((e) => e.offsetParent).map((e) => e.id || e.dataset.ans || e.textContent.trim())"
     for name, w, h, touch in SIZES:
         ctx = b.new_context(viewport={'width': w, 'height': h}, has_touch=touch, is_mobile=touch and w < 600)
-        ctx.add_init_script("window.__ctPassBars = 2")
+        ctx.add_init_script("window.__ctPassBars = 2; window.__ctNoDemo = true")
         pg = ctx.new_page(); hook(pg)
         pg.goto(_env.HOME + '#/course'); pg.wait_for_timeout(500)
         coarse = pg.evaluate("matchMedia('(pointer: coarse)').matches")

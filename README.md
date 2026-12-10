@@ -13,8 +13,8 @@ What it does beyond that: single notes, triads, arpeggios and scales; lines that
 restart on each chord or connect through the changes; lead-in notes and
 enclosures; a choice of scale per chord; swing, bossa and ballad backing; a speed
 trainer; saved exercises and templates; a microphone test mode; and a course of
-191 steps from one note on one chord to whole tunes, every position and every
-key, played as a game that
+eleven modules from the triad of one chord to whole tunes, every position and
+every key, each opening with a demo of where it ends, played as a game that
 adapts to the player's tempo: stars for tempo, points and levels, a daily goal
 and streak, and a short set picked for you each day, with progress kept in the
 browser.
@@ -50,27 +50,43 @@ the chart and the line scroll inside it; smaller screens scroll as a page.
 
 ## The course
 
-191 steps in 21 units, shown as a path of five chapters with each unit a
-station:
+193 steps in 38 units, shown as a path of eleven modules with each unit a
+station. The first eight are the core; each chord or cadence gets the same
+three steps from its root: triad, arpeggio, scale.
 
-1. **The major key**: one major, one minor and one dominant chord, then the
-   major 2-5-1. The first chord has all eleven steps (root, 3rd, 5th, 7th,
-   triad, arpeggio, scale, arpeggio down, arpeggio from the 3rd, 5th and 7th);
-   the next two leave out the root and the 5th. The cadence adds the roots and
-   two connected lines and drops the 5th and the triad.
-2. **The minor key**: the half-diminished chord, then the minor 2-5-1.
-3. **Colour**: approach notes and enclosures on every drill, then the altered,
+1. **Major 2-5-1, position V**: Cmaj7, Dm7, G7, then the cadence.
+2. **Minor 2-5-1, position V**: Dm7♭5, Cm6, then the minor cadence.
+3. **The major chord in every position**: Cmaj7 in the other four CAGED
+   positions (II, VII, X, XII).
+4. **The minor chord in every position**: Cm6 in the other four positions of
+   C minor (III, VIII, X, XII).
+5. **Major 2-5-1 in every position** and 6. **Minor 2-5-1 in every
+   position**: the cadences in those positions.
+7. **Major 2-5-1, connected through the changes** and 8. the same for the
+   **minor**: one unbroken line of arpeggio notes in position V, begun on the
+   root, the 3rd, the 5th and the 7th, then a connected scale line.
+9. **Colour**: approach notes and enclosures on every drill, then the altered,
    Lydian, harmonic minor and melodic minor scales on the cadences.
-4. **Tunes**: nine standards in order of difficulty (Autumn Leaves, Blue
-   Bossa, So What, a jazz blues in F, The Girl from Ipanema, All the Things You
-   Are, Blues for Alice, Stella by Starlight, Donna Lee), eight steps each:
-   roots, 3rds and 7ths through the form, the arpeggios, connected arpeggios
-   and scales, approach notes and enclosures.
-5. **The whole neck**: both cadences in the four other positions (II, VII, X,
-   XII), then in the other eleven keys round the cycle of fourths. These steps
-   set the position (`pos`) or the key (`transpose`) themselves; the player's
-   own position and the key of C come back with the next step that sets none,
-   or on going back to the path (`courseHome` in `app.js`).
+10. **Tunes**: nine standards in order of difficulty, eight steps each.
+11. **Every key**: the connected line in the other eleven keys.
+
+Steps in the position modules set the position (`pos`) and steps in Every key
+set the key (`transpose`); the player's own position and the key of C come
+back with the next step that sets none, or on going back to the path
+(`courseHome` in `app.js`). The connected steps of modules 7 and 8 set
+`fromTone`, which makes the engine begin a connected line on the start tone
+instead of at the edge of the position.
+
+**Each module opens with a demo.** The first time a step of a module is
+started, the app plays the module's end result first (`demo` on the module in
+`CHAPTERS`: steps and bars, each part counted in, at its two-star tempo; a
+quiet line volume is raised for the demo only). The lesson card says it is a
+demo and offers "Skip the demo". Then a card on the stage offers "Start the
+module", "I can play this: skip the module" and "Hear it again". Skipping
+marks the module's units as skipped, as a starting door does, and opens the
+next module the same way. A demo earns nothing: no stars, points or practice
+time. On the path every open module has "Hear where it ends" and "Skip this
+module" (or "Bring this module back"). Today's set plays no demos.
 
 The header carries the level and points, today's ring (tap it to set the daily
 goal of 5, 10 or 15 minutes; a streak of two days or more shows under it) and,
@@ -81,12 +97,12 @@ and the lesson card, not on the path. Nothing is locked; "next up" is only a
 highlight. "Reset progress" under the path (two presses) starts the course
 over.
 
-Progress saved before this layout (course state without `v: 3`) starts over
+Progress saved before this layout (course state without `v: 4`) starts over
 once, on the next visit; tunes, exercises and settings are kept.
 
 - **Placement.** A new player picks a door: "New to this" (the start), "I know
-  my arpeggios" (the major 2-5-1; the four single chords are marked as
-  skipped) or "I play tunes" (Autumn Leaves; the three chapters before it are
+  my arpeggios" (the major 2-5-1; the five single chords are marked as
+  skipped) or "I play tunes" (Autumn Leaves; the nine modules before it are
   skipped). "Move on" passes over skipped units. The door also seeds the base
   tempos (below).
 - **Warm-up.** The first station until it is done (Help opens it after that):
@@ -223,7 +239,9 @@ the test out's result card, with every button on screen.
 `test/course.py` plays the adaptive course through (about five minutes, with a
 real 16-bar first pass on a drill and a real 32-bar pass on a tune),
 `test/brief.py` the brief and "I know this", `test/tour.py` the warm-up, and
-`test/theme.py` the light and dark switch.
+`test/theme.py` the light and dark switch, and `test/demo.py` the module demos
+(the other tests turn the demos off with `window.__ctNoDemo = true`;
+`window.__ctDemoBars` shortens each part of a demo).
 They use hooks the page reads only for tests: `window.__ctPassBars` sets how
 many bars a first pass lasts, `window.__ctLoopBars` how many bars practice
 plays before it speeds up, `window.__ctClock` speeds up practice time,

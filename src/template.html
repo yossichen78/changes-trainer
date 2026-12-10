@@ -610,6 +610,15 @@ body[data-view="course"].is-drill .tab-full-l { display: none; }
 .brief { position: relative; }
 .b-back { position: absolute; top: 10px; left: 12px; color: var(--stage-ink); }
 .b-back:hover { background: color-mix(in srgb, var(--stage-ink) 14%, transparent); }
+.dm-btns { flex-wrap: wrap; justify-content: center; }
+@media (max-width: 760px) {
+  .demo-card .dm-btns { flex-direction: column; flex-wrap: nowrap; align-items: stretch; }
+  .demo-card .dm-btns > * { flex: none; width: 100%; min-height: 48px; border-radius: var(--pill); }
+}
+.lesson.demoing .cs-track { display: none; }
+/* a module's first row on the path: hear its end result, or skip it */
+.mod-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 18px; margin: 2px 0 8px 34px; }
+.mod-row .link-btn { align-self: auto; font-weight: 600; font-size: 14px; min-height: var(--tap); }
 @media (max-width: 760px) { .b-back { position: static; align-self: flex-start; margin: -8px 0 -6px -8px; } }
 .cs-unit { font-size: 13px; color: var(--muted); font-weight: 600; }
 .cs-text strong { font-family: var(--font-display); font-stretch: 80%; font-size: 21px; line-height: 1.15; }
@@ -1043,7 +1052,7 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
   </div>
   <div class="home-facts">
     <div><h3>A line for every chord</h3><p>Single notes, triads, arpeggios or scales, started again on each chord or connected through the changes, with approach notes and enclosures when you want them.</p></div>
-    <div><h3>A course that starts where you are</h3><p>191 steps from the root of one chord to whole tunes, every position and every key. Each earns up to three stars by tempo, and a step you already know takes fifteen seconds to prove.</p></div>
+    <div><h3>A course that starts where you are</h3><p>Eleven modules from the triad of one chord to whole tunes, every position and every key. Each opens with a demo of where it ends. Each earns up to three stars by tempo, and a step you already know takes fifteen seconds to prove.</p></div>
     <div><h3>Faster every time round</h3><p>Loop the bars that trip you up and let the speed trainer raise the tempo each time they come back. Save the setup as an exercise and pick it up tomorrow.</p></div>
   </div>
 </section>
@@ -1109,6 +1118,7 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
       <button type="button" id="cs-mark" class="btn ghost mark-t" aria-pressed="false" hidden><span class="mk" aria-hidden="true"></span><span id="cs-mark-t"></span></button>
       <button type="button" id="cs-prove" class="btn" title="Mark this step as known and go to the next one">I know this, skip it</button>
       <button type="button" id="cs-setstop" class="btn ghost" hidden>Stop the set</button>
+      <button type="button" id="cs-demoskip" class="btn" hidden>Skip the demo</button>
       <button type="button" id="cs-expand" class="btn ghost" hidden>Back to the course page</button>
     </div>
   </section>
@@ -1155,6 +1165,17 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
       <button type="button" class="btn ghost" id="b-skip"><span>I know this<span class="wide">, skip it</span></span></button>
     </div>
     <p class="b-count" id="b-count" hidden></p>
+  </section>
+  <section class="result brief demo-card" id="demo" aria-labelledby="dm-head" hidden>
+    <button type="button" id="dm-back" class="cs-back b-back" aria-label="Back to the course path">Course</button>
+    <p class="b-where" id="dm-where"></p>
+    <h3 class="r-head" id="dm-head"></h3>
+    <p class="r-facts" id="dm-tip"></p>
+    <div class="r-btns dm-btns">
+      <button type="button" class="r-next" id="dm-start">Start the module</button>
+      <button type="button" class="btn ghost" id="dm-skip">I can play this: skip the module</button>
+      <button type="button" class="btn ghost" id="dm-again">Hear it again</button>
+    </div>
   </section>
   <section class="result ask" id="ask" aria-labelledby="a-head" hidden>
     <p class="b-where" id="a-where"></p>
@@ -1445,7 +1466,7 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
         <dt>Backing rhythm</dt><dd>Under Sound. Swing, bossa nova or ballad; each tune starts with its own.</dd>
         <dt>Templates</dt><dd>Under More, on the pattern row. A template is a pattern you can put on any tune.</dd>
         <dt>Exercises</dt><dd>Under Saved. An exercise keeps the tune, the looped bars, the pattern and the tempo, and can be passed on as a code.</dd>
-        <dt>Course</dt><dd>Its own page: a path of steps from one note on one chord to whole tunes, every position and every key. Open a step and you see only that lesson; Course in the top bar goes back to the path. Each step earns up to three stars by tempo, and once you have played a step, "Play today's set" picks a short session for you.</dd>
+        <dt>Course</dt><dd>Its own page: eleven modules from the triad of one chord to whole tunes, every position and every key. A module opens by playing a demo of where it ends; if you can already play that, skip the module. Open a step and you see only that lesson; Course in the top bar goes back to the path. Each step earns up to three stars by tempo, and once you have played a step, "Play today's set" picks a short session for you.</dd>
       </dl>
     </div>
     <div class="sec">
