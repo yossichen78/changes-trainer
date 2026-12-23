@@ -127,12 +127,19 @@ with sync_playwright() as p:
         pg.click('#g-ring'); pg.wait_for_timeout(100); pg.mouse.click(w - 3, h // 2); pg.wait_for_timeout(60)
         print('              goal popover: open', op, '| inside', ins, '| Esc', esc, '| focus back', foc, '| outside click closes', pg.is_hidden('#pop-goal'))
         check(pg, '#countin', False); close(pg)
-        pg.click('.d-btns [data-act="start"]'); pg.wait_for_timeout(500)
+        if not pg.evaluate(ONSCREEN, '#course-next') or pg.inner_text('.d-t') not in pg.get_attribute('#course-next', 'aria-label'):
+            errors.append('%s: next lesson shortcut is off screen or unnamed' % name)
+        pg.click('#course-next'); pg.wait_for_timeout(500)
         floor('brief')
         print('              brief buttons:', onscreen('#brief button'))
-        for _ in range(30): pg.click('#b-up')
+        for _ in range(30):
+            if not pg.is_enabled('#b-up'):
+                break
+            pg.click('#b-up')
         pg.click('#b-start'); pg.wait_for_timeout(600)
         floor('pass')
+        if not pg.evaluate(ONSCREEN, '#fb'):
+            errors.append('%s: course fretboard under the transport' % name)
         pg.wait_for_selector('#ask:not([hidden])', timeout=20000); pg.wait_for_timeout(300)
         floor('question')
         print('              answers:', onscreen('#ask button'), '| focus on', pg.evaluate("document.activeElement.dataset.ans || document.activeElement.id"))
@@ -142,7 +149,7 @@ with sync_playwright() as p:
         pg.click('[data-ans="fast"]') if pg.is_visible('[data-ans="fast"]') else None
         pg.click('#a-main'); pg.wait_for_timeout(600)
         floor('practice')
-        print('              practice controls:', onscreen('#cs-next, #cs-slower, #cs-mark, #cs-leave'), '| path away in a lesson', pg.is_hidden('#path'), '| Reach and labels away', pg.is_hidden('.stage-tools .seg') and pg.is_hidden('.stage-tools .chip'))
+        print('              practice controls:', onscreen('#cs-next, #cs-slower, #cs-check, #cs-mark, #cs-leave'), '| path away in a lesson', pg.is_hidden('#path'), '| Reach and labels away', pg.is_hidden('.stage-tools .seg') and pg.is_hidden('.stage-tools .chip'))
         pg.click('#stop'); pg.wait_for_timeout(200); pg.click('#cs-leave'); pg.wait_for_timeout(200)
         print('              back on the path:', pg.is_visible('#path'), "| today's set", pg.evaluate(ONSCREEN, '#set-go'), '| transport away', pg.is_hidden('#transport'))
         pg.click('.stn.open [data-act="test"]'); pg.wait_for_timeout(400)

@@ -1008,6 +1008,8 @@
 
   // Short vamps to drill one chord type or one cadence. They behave like tunes.
   const DRILLS = [
+    { id: 'drill-open-e', title: 'First notes: open E', key: 'Em', chart: 'Em | % | % | %', style: 'ballad' },
+    { id: 'drill-e-g', title: 'First notes: E and G', key: 'Em', chart: 'Em | G | Em | G', style: 'ballad' },
     { id: 'drill-maj', title: 'One chord: Cmaj7', key: 'C', chart: 'Cmaj7 | % | % | %' },
     { id: 'drill-min', title: 'One chord: Dm7', key: 'C', chart: 'Dm7 | % | % | %' },
     { id: 'drill-dom', title: 'One chord: G7', key: 'C', chart: 'G7 | % | % | %' },

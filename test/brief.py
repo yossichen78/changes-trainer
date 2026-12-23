@@ -17,7 +17,7 @@ with sync_playwright() as p:
         base = lambda: pg.evaluate("JSON.parse(localStorage.getItem('changes-trainer-v1')).course.base")
         brief = lambda: (pg.inner_text('#b-head') + ' / ' + pg.inner_text('#b-where')) if vis('#brief') else 'no brief'
         pg.goto(_env.HOME + '#/course'); pg.wait_for_timeout(500)
-        pg.click('.door[data-place="new"]'); pg.wait_for_timeout(400)
+        pg.click('.door[data-place="new"]'); pg.click('.station[data-unit="maj"]'); pg.wait_for_timeout(400)
         pg.locator('button[data-act="start"]:visible').first.click(); pg.wait_for_timeout(500)
         print(name, 'start          :', brief(), '| playing', playing(), '| buttons', pg.locator('#brief button:visible').all_inner_texts())
         for li in pg.locator('#b-list li:visible').all_inner_texts(): print(name, '                 ', li.replace('\n', ': '))

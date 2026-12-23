@@ -3,14 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Changes Trainer</title>
+<title>Changes Trainer · Guitar practice</title>
+<meta name="description" content="Practise guitar over jazz chord changes with an adaptive course, a playable fretboard, tab and a backing band.">
 <script>
 // Light or dark, if the player chose one, before the page paints. app.js keeps it in step afterwards.
 try { var t = (JSON.parse(localStorage.getItem('changes-trainer-v1')) || {}).theme; if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}
 </script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wdth,wght@12..96,75..100,400..800&family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
 <style>
 /*
  * A practice desk. Three zones down the page: what you play (tune and pattern, as a sentence of chips),
@@ -19,23 +17,23 @@ try { var t = (JSON.parse(localStorage.getItem('changes-trainer-v1')) || {}).the
  * Occasional jobs open in a sheet; a chip opens its choices in a popover.
  */
 :root {
-  --paper: #ECEFF5;
-  --surface: #FAFBFD;
-  --ink: #121C36;
-  --muted: #56647F;
-  --rule: #C9D1E0;
-  --root: #DD4426;        /* root notes, Play */
+  --paper: #F4F2E9;
+  --surface: #FFFEFA;
+  --ink: #192E29;
+  --muted: #52655D;
+  --rule: #CFD6C9;
+  --root: #B63C22;        /* root notes, Play */
   --on-root: #FFFFFF;
-  --hit: #F4B000;         /* the note sounding now */
+  --hit: #F5BA54;         /* the note sounding now */
   --on-hit: #1D1500;
   --good: #18864A;        /* a note played right */
   --on-good: #FFFFFF;
-  --stage: #131E3A;
-  --stage-ink: #F1F4FA;
-  --stage-rule: #3A4870;
-  --font-display: 'Bricolage Grotesque', 'Arial Narrow', 'Helvetica Neue', system-ui, sans-serif;
-  --font-body: 'Instrument Sans', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --stage: #172F2B;
+  --stage-ink: #F3F3E8;
+  --stage-rule: #45645A;
+  --font-display: 'Avenir Next', 'Segoe UI', system-ui, sans-serif;
+  --font-body: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   /* one radius scale, one shadow */
   --r1: 6px; --r2: 10px; --r3: 16px; --pill: 999px;
   --lift: 0 14px 40px rgba(8, 14, 34, 0.26), 0 2px 6px rgba(8, 14, 34, 0.12);
@@ -47,17 +45,17 @@ try { var t = (JSON.parse(localStorage.getItem('changes-trainer-v1')) || {}).the
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --paper: #0C1120; --surface: #141B2E; --ink: #E8ECF6; --muted: #8D9AB6; --rule: #2A3450;
+    --paper: #101D19; --surface: #1C2B24; --ink: #F1F2E7; --muted: #ACBBAF; --rule: #3B5146;
     --root: #FF6846; --on-root: #1E0A04; --hit: #FFC533; --on-hit: #1D1500; --good: #45C987; --on-good: #06210F;
-    --stage: #18223F; --stage-ink: #EEF2FA; --stage-rule: #3B4A75;
+    --stage: #182D27; --stage-ink: #F4F3E8; --stage-rule: #486457;
     --lift: 0 14px 40px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
     color-scheme: dark;
   }
 }
 :root[data-theme="dark"] {
-  --paper: #0C1120; --surface: #141B2E; --ink: #E8ECF6; --muted: #8D9AB6; --rule: #2A3450;
+  --paper: #101D19; --surface: #1C2B24; --ink: #F1F2E7; --muted: #ACBBAF; --rule: #3B5146;
   --root: #FF6846; --on-root: #1E0A04; --hit: #FFC533; --on-hit: #1D1500; --good: #45C987; --on-good: #06210F;
-  --stage: #18223F; --stage-ink: #EEF2FA; --stage-rule: #3B4A75;
+  --stage: #182D27; --stage-ink: #F4F3E8; --stage-rule: #486457;
   --lift: 0 14px 40px rgba(0, 0, 0, 0.55), 0 2px 6px rgba(0, 0, 0, 0.4);
   color-scheme: dark;
 }
@@ -125,14 +123,16 @@ input[type="range"] { accent-color: var(--root); min-height: var(--tap); margin:
   padding: 8px var(--gutter); background: var(--paper); border-bottom: 1px solid var(--rule);
 }
 .appbar h1 { margin: 0; font-family: var(--font-display); font-stretch: 80%; font-size: 20px; font-weight: 800; letter-spacing: -0.01em; white-space: nowrap; }
-.appbar h1 a { color: var(--ink); text-decoration: none; }
+.appbar h1 a { display: inline-flex; align-items: center; gap: 9px; color: var(--ink); text-decoration: none; }
+.brand-mark { display: inline-grid; place-items: center; flex: none; width: 25px; height: 27px; background: var(--ink); color: var(--paper); border-radius: 68% 56% 58% 30%; transform: rotate(-12deg); }
+.brand-mark::before { content: ""; width: 12px; height: 10px; background: repeating-linear-gradient(0deg, currentColor 0 1px, transparent 1px 4px); transform: rotate(-16deg); }
 .views { display: flex; gap: 2px; }
 .views a, .bar-btn {
   display: inline-flex; align-items: center; min-height: var(--tap); padding: 4px 12px; border-radius: var(--pill);
   font-weight: 600; color: var(--muted); text-decoration: none; background: none; border: 0; cursor: pointer; white-space: nowrap;
 }
 .views a:hover, .bar-btn:hover { color: var(--ink); }
-.views a[aria-current="page"] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--ink); border-radius: 0; }
+.views a[aria-current="page"] { color: var(--ink); background: color-mix(in srgb, var(--ink) 9%, var(--paper)); }
 .bar-btn[aria-expanded="true"] { color: var(--ink); background: var(--surface); }
 .tools { display: flex; gap: 2px; margin-left: auto; }
 .bar-btn.flag::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--root); margin-left: 6px; }
@@ -600,6 +600,42 @@ body[data-view="course"].is-drill .tab-full-l { display: none; }
 .btn.small { min-height: var(--tap); padding: 4px 12px; font-size: 14px; }
 .course-foot { display: flex; justify-content: flex-end; padding-top: 8px; border-top: 1px solid var(--rule); }
 
+.game { padding: 12px 16px; border-radius: var(--r2); background: var(--surface); border: 1px solid var(--rule); }
+.g-level { gap: 3px 8px; }
+.g-track i { background: var(--good); }
+.next-lesson { min-height: 44px; gap: 12px; justify-content: space-between; text-align: left; }
+.next-lesson small, .next-lesson b { display: block; line-height: 1.3; }
+.next-lesson small { font-weight: 500; opacity: 0.8; }
+.next-lesson b { overflow-wrap: anywhere; }
+.chap.open { border-top: 2px solid var(--ink); }
+.chap.open .chap-h { border: 0; }
+.chap-h:hover .chap-t { text-decoration: underline; text-underline-offset: 3px; }
+.chap-n { font: 600 13px var(--font-mono); }
+.chap.open .chap-n { color: var(--root); }
+.station, .chap-h, .unit-open { scroll-margin-top: calc(var(--bar-h) + 10px); }
+.door { border-top: 3px solid var(--stage-rule); }
+.door:hover, .door:focus-visible { border-color: var(--root); }
+.doors .hint { font-size: 15px; }
+.course-page:has(#doors:not([hidden])) .game { display: none; }
+@media (min-width: 1000px) {
+  body[data-view="course"]:not(.in-step) .shell { max-width: 1120px; }
+  body[data-view="course"] .course-page:has(#doors:not([hidden])) { padding-top: clamp(30px, 7vh, 76px); }
+  body[data-view="course"] .course-page:has(#doors[hidden]) { display: grid; grid-template-columns: 226px minmax(0, 1fr); align-items: start; gap: 20px 30px; padding-top: 26px; }
+  body[data-view="course"].in-step .course-page:has(#doors[hidden]) { display: none; }
+  .course-page .game { grid-column: 1; grid-row: 1; position: sticky; top: calc(var(--bar-h) + 14px); flex-direction: column; align-items: stretch; gap: 12px; padding: 18px; }
+  .game .g-level { flex: none; }
+  .game .g-ring { align-self: flex-start; }
+  .game .set-go { padding: 0 8px; }
+  .course-page .path, .course-page .course-foot { grid-column: 2; }
+  .door-row { gap: 14px; }
+  .doors h2 { font: 500 clamp(35px, 4vw, 55px)/1.1 Georgia, 'Times New Roman', serif; letter-spacing: -0.045em; }
+}
+@media (max-width: 599px) {
+  .game { gap: 8px; padding: 9px 12px; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .game .next-lesson, .game .set-go { width: 100%; min-width: 0; padding: 0 8px; font-size: 14px; }
+  .game .next-lesson:has(+ [hidden]) { grid-column: 1 / -1; }
+  .game .g-ring { padding-right: 0; }
+}
 /* ---------- lesson card: the step that is on, with its tempo track ---------- */
 .lesson { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 22px; padding: 12px 16px; border-radius: var(--r3); background: var(--surface); box-shadow: inset 4px 0 0 var(--hit); }
 .cs-text { flex: 1 1 280px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
@@ -644,7 +680,11 @@ body[data-view="course"].is-drill .tab-full-l { display: none; }
 body[data-view="practice"] .lesson { padding: 6px 8px 6px 16px; gap: 6px 14px; }
 body[data-view="practice"] .lesson .cs-text { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 12px; }
 body[data-view="practice"] .lesson strong { font-size: 17px; }
-body[data-view="practice"] #cs-tip, body[data-view="practice"] .cs-track { display: none; }
+body[data-view="practice"] .playing-cue, body[data-view="practice"] .cs-track { display: none; }
+.playing-cue summary { width: fit-content; min-height: var(--tap); align-content: center; cursor: pointer; font-weight: 600; color: var(--muted); }
+@media (min-height: 741px), (min-width: 1000px) {
+  .playing-cue[open] summary { display: none; }
+}
 
 /* ---------- the result card: on the stage, after every run ---------- */
 .stage-wrap { position: relative; min-width: 0; }
@@ -748,7 +788,11 @@ body.set-end .stage-wrap { min-height: 0; }
 @media (max-width: 599px) {
   :root { --gutter: 12px; }
   .appbar { gap: 4px 6px; padding-top: 6px; padding-bottom: 6px; }
-  .appbar h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* the bar keeps the pages and the doors */
+  .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .appbar h1 a { justify-content: center; width: 40px; height: 40px; }
+  body[data-view="home"] .brand-name { position: static; width: auto; height: auto; clip-path: none; overflow: visible; }
+  body[data-view="home"] .appbar h1 a { width: auto; }
+  body[data-view="home"] .views { margin-left: auto; }
   .views a, .bar-btn { padding: 4px 8px; }
   .desk { gap: 12px; padding-top: 10px; }
   .setup { gap: 4px; padding-bottom: 10px; }
@@ -770,6 +814,8 @@ body.set-end .stage-wrap { min-height: 0; }
   .stage-tools .chip { width: 100%; }
   .paper { padding: 0 10px 10px; border-radius: var(--r2); }
   .chart { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .chart.with-scales { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chart.with-scales .scs { flex-wrap: wrap; }
   .bar-hit { min-height: 46px; padding: 13px 2px 5px 5px; }
   .scs { gap: 3px; padding: 0 2px 5px 4px; }
   .sc { padding: 0 4px; font-size: 10.5px; gap: 2px; min-height: 26px; }
@@ -813,9 +859,8 @@ body.set-end .stage-wrap { min-height: 0; }
   .r-btns .btn.ghost { flex: 1 1 0; padding: 6px 10px; }
   .lesson { padding: 10px 12px; gap: 8px; }
   .cs-text strong { font-size: 19px; }
-  .cs-btns { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -12px; padding: 0 12px; }
-  .cs-btns::-webkit-scrollbar { display: none; }
-  .cs-btns .btn { flex: none; }
+  .cs-btns { flex-wrap: wrap; }
+  .cs-btns .btn { font-size: 13px; padding: 5px 10px; }
   .cs-track { margin-right: 14px; }
   .coach.at-left { left: 12px; }
   .ed-grid { grid-template-columns: 1fr 1fr; }
@@ -825,7 +870,8 @@ body.set-end .stage-wrap { min-height: 0; }
   }
 }
 @media (max-width: 380px) {
-  .views a, .bar-btn { padding: 4px 6px; font-size: 14px; }
+  .views a, .bar-btn { padding: 4px 5px; font-size: 13px; }
+  .appbar { gap: 3px; }
 }
 /* short screens, such as a phone on its side: the tune and the pattern share one scrolling row */
 @media (max-height: 520px) and (min-width: 600px) {
@@ -857,9 +903,10 @@ body.set-end .stage-wrap { min-height: 0; }
   .appbar h1 a { display: inline-flex; align-items: center; min-height: var(--tap); }
   .seg button { min-height: var(--tap); }
   .paper-tabs button, .switch button { min-width: 44px; }
-  .tempo-step input[type="number"] { height: var(--tap); }
+  .tempo-step input[type="number"] { height: var(--tap); min-width: 40px; }
   .bar-hit { min-height: 48px; }
   .sc { min-height: 30px; font-size: 12px; }
+  .sc:not(.fixed) { min-width: 40px; min-height: 40px; }
   .bar.multi .sc { font-size: 10.5px; }
   .check input { width: 22px; height: 22px; }
   select, input[type="text"], input[type="number"], textarea { font-size: 16px; }
@@ -869,28 +916,47 @@ body.set-end .stage-wrap { min-height: 0; }
 
 /* home: the intro page. One claim, two ways in, and the stage playing a 2-5-1 by itself */
 .home { display: none; }
-body[data-view="home"] .home { display: block; max-width: 1180px; margin: 0 auto; padding: clamp(28px, 7vh, 84px) var(--gutter) 64px; }
+body[data-view="home"] .home { display: block; max-width: 1240px; margin: 0 auto; padding: clamp(40px, 8vh, 88px) clamp(18px, 4vw, 56px) 52px; }
+body[data-view="home"], body[data-view="course"]:not(.in-step) { padding-bottom: env(safe-area-inset-bottom, 0px); }
 body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view="home"] .tools, body[data-view="home"] .course-page { display: none !important; }
-.hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: clamp(24px, 4vw, 60px); align-items: center; }
-.hero h2 { margin: 0; font-family: var(--font-display); font-stretch: 78%; font-weight: 800; font-size: clamp(46px, 6.6vw, 92px); line-height: 0.94; letter-spacing: -0.02em; text-wrap: balance; }
-.hero-sub { margin: 22px 0 0; max-width: 42ch; font-size: clamp(17px, 1.5vw, 20px); line-height: 1.45; color: var(--muted); }
-.hero-go { display: flex; flex-wrap: wrap; gap: 12px; margin: 30px 0 0; }
-.hero-go a { display: inline-flex; align-items: center; min-height: 54px; padding: 0 28px; border-radius: 999px; font-weight: 700; font-size: 17px; text-decoration: none; }
-.hero-go .go-practice { background: var(--root); color: var(--on-root); }
-.hero-go .go-course { color: var(--ink); box-shadow: inset 0 0 0 2px var(--ink); }
-.hero-stage { background: var(--stage); color: var(--stage-ink); border-radius: 24px; padding: clamp(18px, 2.4vw, 30px); }
-.hero-chord { font-family: var(--font-display); font-stretch: 78%; font-weight: 800; font-size: clamp(44px, 5.4vw, 76px); line-height: 1; }
-.hero-cap { margin: 6px 0 14px; opacity: 0.7; font-size: 14px; }
-#hero-fb svg { display: block; width: 100%; height: auto; }
-.h-str { stroke: var(--stage-ink); opacity: 0.5; }
-.h-fret { stroke: var(--stage-ink); opacity: 0.22; }
-.h-dot { fill: var(--stage-ink); opacity: 0.2; transition: opacity 0.25s; }
-.h-dot.was { opacity: 0.5; }
+.hero { display: grid; grid-template-columns: 1fr 1.06fr; gap: clamp(30px, 5vw, 72px); align-items: center; }
+.hero h2 { margin: 0; font: 500 clamp(54px, 6.2vw, 86px)/0.97 Georgia, 'Times New Roman', serif; letter-spacing: -0.053em; }
+.hero h2 em { color: var(--root); font-weight: inherit; }
+.hero-sub { margin: 22px 0 0; max-width: 39ch; font-size: clamp(16px, 1.3vw, 19px); line-height: 1.55; color: var(--muted); }
+.hero-go { display: flex; flex-wrap: wrap; gap: 8px; margin: 26px 0 0; }
+.hero-go a { display: inline-flex; gap: 12px; align-items: center; justify-content: center; min-height: 48px; padding: 0 20px; border: 1px solid var(--rule); border-radius: 8px; font-weight: 700; font-size: 15px; text-decoration: none; }
+.hero-go a:focus-visible, .hero-go a:hover { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3px var(--ink); }
+.hero-go .go-course { color: var(--paper); background: var(--ink); border-color: var(--ink); }
+.hero-go .go-practice { color: var(--ink); }
+.hero-stage { margin: 0; background: var(--stage); color: var(--stage-ink); border-radius: var(--r3); padding: clamp(16px, 2.4vw, 32px); box-shadow: 0 8px 20px -12px #132e2370; }
+.hero-cap { display: flex; align-items: center; justify-content: space-between; gap: 12px; font: 600 13px/1.3 var(--font-mono); color: var(--stage-ink); }
+.hero-cap span + span { color: color-mix(in srgb, var(--stage-ink) 72%, var(--stage)); }
+.hero-chord { margin: 13px 0 4px; font: 500 clamp(40px, 4.7vw, 64px)/1 Georgia, 'Times New Roman', serif; letter-spacing: -0.05em; }
+#hero-fb svg { display: block; width: 100%; height: auto; margin: 0 auto; }
+.h-str { stroke: var(--stage-ink); opacity: 0.52; }
+.h-fret { stroke: var(--stage-ink); opacity: 0.25; }
+.h-dot { fill: var(--stage-ink); opacity: 0.26; transition: opacity 0.25s; }
+.h-dot.was { opacity: 0.55; }
 .h-dot.on { fill: var(--hit); opacity: 1; }
-.home-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 30px; margin-top: clamp(36px, 8vh, 88px); padding-top: 26px; border-top: 1px solid var(--rule); }
-.home-facts h3 { margin: 0 0 6px; font-size: 18px; font-weight: 700; }
-.home-facts p { margin: 0; color: var(--muted); line-height: 1.5; max-width: 40ch; }
-@media (max-width: 860px) { .hero { grid-template-columns: minmax(0, 1fr); } .home-facts { grid-template-columns: minmax(0, 1fr); gap: 20px; } .hero-go a { flex: 1 1 auto; justify-content: center; } }
+.hero-chart { display: grid; grid-template-columns: repeat(4, 1fr); margin-top: 12px; border-top: 1px solid var(--stage-rule); }
+.hero-chart span { border-top: 2px solid transparent; padding: 9px 2px 0; text-align: center; font: 600 14px var(--font-mono); color: color-mix(in srgb, var(--stage-ink) 76%, var(--stage)); }
+#hero-fb[data-bar="0"] + .hero-chart span:nth-child(1), #hero-fb[data-bar="1"] + .hero-chart span:nth-child(2),
+#hero-fb[data-bar="2"] + .hero-chart span:nth-child(3), #hero-fb[data-bar="3"] + .hero-chart span:nth-child(4) { color: var(--hit); border-top-color: var(--hit); }
+.home-facts { margin-top: clamp(36px, 6vh, 68px); padding-top: 18px; border-top: 1px solid var(--rule); display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 32px; }
+.home-facts h3 { grid-column: 1 / -1; margin: 0 0 4px; font: 500 clamp(25px, 2.3vw, 32px)/1.15 Georgia, 'Times New Roman', serif; letter-spacing: -0.035em; }
+.home-facts h4 { margin: 0 0 4px; font-size: 15px; }
+.home-facts p { margin: 0; max-width: 37ch; color: var(--muted); line-height: 1.55; }
+@media (max-width: 760px) {
+  .hero { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  body[data-view="home"] .home { max-width: 582px; padding-top: 30px; }
+  .hero-sub { margin-top: 16px; }
+  .hero-go { margin-top: 18px; }
+  .home-facts { grid-template-columns: minmax(0, 1fr); gap: 15px; margin-top: 28px; }
+  .home-facts p { max-width: 52ch; }
+}
+@media (max-width: 359px) {
+  .hero-go a { padding: 0 12px; font-size: 14px; }
+}
 /* first visit: a pointer to Help */
 .nudge[hidden] { display: none; }
 .nudge { position: fixed; top: calc(var(--bar-h) + 10px); right: var(--gutter); z-index: 45; width: min(310px, calc(100vw - 24px)); padding: 12px 14px; background: var(--ink); color: var(--paper); border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.28); }
@@ -909,13 +975,19 @@ body[data-view="home"] .desk, body[data-view="home"] .transport, body[data-view=
 .b-list { list-style: none; margin: 10px 0 8px; padding: 0; display: grid; gap: 7px; max-width: 60ch; text-align: left; font-size: 15px; line-height: 1.4; }
 .b-list li { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px; }
 .b-list strong { font-weight: 700; }
+.b-list .b-passage { min-height: 40px; margin-top: 4px; color: var(--stage-ink); border-color: var(--stage-rule); }
+.b-list .b-passage:hover { border-color: var(--stage-ink); }
+.b-audition { justify-self: start; min-height: 40px; padding: 3px 10px; border: 1px solid var(--stage-rule); border-radius: var(--r1); background: color-mix(in srgb, var(--stage-ink) 5%, var(--stage)); color: var(--stage-ink); font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
+.b-audition:hover { border-color: var(--stage-ink); }
 .b-list span { opacity: 0.86; }
 .b-count { margin: 2px 0 0; font-size: 14px; opacity: 0.72; font-variant-numeric: tabular-nums; }
 .node-k { font-size: 9.5px; font-weight: 700; color: var(--good); }
 .node.sel .node-k { color: inherit; }
 @media (max-height: 520px) { /* a phone on its side: the title, one line and the two buttons */
   .brief { padding: 10px 14px; gap: 4px; }
-  .brief .b-list li:not(:first-child), .brief #b-tip { display: none; }
+  .result.brief { max-height: calc(100dvh - var(--bar-h) - 16px); justify-content: flex-start; }
+  .brief > * { flex-shrink: 0; }
+  .brief .r-btns { position: sticky; bottom: -10px; background: var(--stage); margin-bottom: -10px; padding: 5px 10px 10px; border-radius: var(--r2); z-index: 1; }
   .brief .b-list { margin: 2px 0; }
   .brief .r-head { font-size: 26px; }
   body.brief-on .lesson { display: none; }
@@ -1015,13 +1087,38 @@ body.brief-on .lesson { display: none; } /* the brief says all of it; give it th
   body.ask-on .lesson { display: none; }
 }
 
+@media (min-width: 680px) and (max-height: 520px) {
+  body[data-view="course"].in-step:not(.result-on) .desk { display: grid; grid-template-columns: minmax(250px, 1fr) minmax(0, 1.45fr); align-items: start; gap: 10px; }
+  body[data-view="course"].in-step:not(.result-on) .paper { grid-column: 1 / -1; }
+  body[data-view="course"] .lesson { flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 5px; padding: 7px 10px; max-height: calc(100dvh - var(--bar-h) - var(--tp-h) - 18px); overflow-y: auto; }
+  body[data-view="course"] .cs-text, body[data-view="course"] .cs-mid { flex: none; }
+  body[data-view="course"] #cs-tip { font-size: 13px; }
+  body[data-view="course"] .cs-btns .btn { padding: 3px 8px; font-size: 13px; }
+  body[data-view="course"] .cs-track { display: none; }
+  body[data-view="course"] .stage { grid-template-columns: minmax(0, 1fr); padding: 7px 12px; gap: 3px; }
+  body[data-view="course"] .now { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
+  body[data-view="course"] .now-label { font-size: 12px; }
+  body[data-view="course"] .now-chord { font-size: 30px; margin: 0; }
+  body[data-view="course"] .now-next b { font-size: 15px; }
+  body[data-view="course"] .now-scale, body[data-view="course"] .now-notes, body[data-view="course"] .now-next { font-size: 12px; }
+  body[data-view="course"] #fb { max-height: clamp(90px, calc(100dvh - 240px), 166px); }
+  body[data-view="course"] .stage-tools { justify-content: center; padding-top: 3px; }
+  body[data-view="course"] .stage-tools .stepper { flex-basis: 185px; }
+}
+@media (max-width: 599px) and (max-height: 740px) {
+  body[data-view="course"].in-step:not(.result-on) .stage-wrap { order: -1; }
+  .result.brief { max-height: calc(100dvh - var(--bar-h) - 16px); justify-content: flex-start; }
+  .brief > * { flex-shrink: 0; }
+  .brief .r-btns { position: sticky; bottom: -20px; margin-bottom: -20px; padding: 7px 0 14px; background: var(--stage); }
+}
+
 /* test mode is switched off for now: its controls and mentions stay in the page but are not shown */
 body:not(.has-test) [data-test-mode] { display: none !important; }
 </style>
 </head>
 <body data-view="practice">
 <header class="appbar" id="appbar">
-  <h1><a href="#/">Changes Trainer</a></h1>
+  <h1><a href="#/" aria-label="Changes Trainer home"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">Changes Trainer</span></a></h1>
   <nav class="views" aria-label="Pages">
     <a href="#/practice" data-view="practice">Practice</a>
     <a href="#/course" data-view="course">Course</a>
@@ -1037,24 +1134,28 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
 <section class="home" id="home-page" aria-labelledby="home-h">
   <div class="hero">
     <div class="hero-copy">
-      <h2 id="home-h">Play through the changes.</h2>
-      <p class="hero-sub">Pick a tune and a spot on the neck. Changes Trainer writes a line through every chord, shows it on the fretboard, in tab and on the staff, and plays the band behind you.</p>
+      <h2 id="home-h">Play through<br><em>the changes.</em></h2>
+      <p class="hero-sub">Find the notes that connect one chord to the next. Pick up your guitar and work through a guided course, or build a line over a tune of your choice.</p>
       <p class="hero-go">
-        <a class="go-practice" href="#/practice">Start practising</a>
-        <a class="go-course" href="#/course">Take the course</a>
+        <a class="go-course" href="#/course">Start the course <span aria-hidden="true">→</span></a>
+        <a class="go-practice" href="#/practice">Open practice</a>
       </p>
     </div>
-    <div class="hero-stage" aria-hidden="true">
-      <div class="hero-chord" id="hero-chord">Dm7</div>
-      <p class="hero-cap">Arpeggios through a 2-5-1, fifth position</p>
-      <div id="hero-fb"></div>
-    </div>
+    <figure class="hero-stage" aria-label="Animated example of a major two-five-one in C, played in fifth position">
+      <figcaption class="hero-cap"><span>Major ii–V–I</span><span>Position V</span></figcaption>
+      <div class="hero-chord" id="hero-chord" aria-hidden="true">Dm7</div>
+      <div id="hero-fb" aria-hidden="true"></div>
+      <div class="hero-chart" aria-label="Four bars: D minor seven, G seven, C major seven, C major seven">
+        <span>Dm7</span><span>G7</span><span>Cmaj7</span><span>Cmaj7</span>
+      </div>
+    </figure>
   </div>
-  <div class="home-facts">
-    <div><h3>A line for every chord</h3><p>Single notes, triads, arpeggios or scales, started again on each chord or connected through the changes, with approach notes and enclosures when you want them.</p></div>
-    <div><h3>A course that starts where you are</h3><p>Eleven modules from the triad of one chord to whole tunes, every position and every key. Each opens with a demo of where it ends. Each earns up to three stars by tempo, and a step you already know takes fifteen seconds to prove.</p></div>
-    <div><h3>Faster every time round</h3><p>Loop the bars that trip you up and let the speed trainer raise the tempo each time they come back. Save the setup as an exercise and pick it up tomorrow.</p></div>
-  </div>
+  <section class="home-facts" aria-labelledby="example-title">
+    <h3 id="example-title">Three ways to play this progression</h3>
+    <div><h4>Find the roots</h4><p>Play D, G and C on beat one of each new chord. Hold the last C through the fourth bar.</p></div>
+    <div><h4>Follow a guide tone</h4><p>Play F over Dm7, keep it for G7, then move down one fret to E when Cmaj7 arrives.</p></div>
+    <div><h4>Resolve an enclosure</h4><p>Over the end of G7, play F and D♯ as two eighth notes. Land on E on beat one of Cmaj7.</p></div>
+  </section>
 </section>
 <aside class="course-page" id="course-page" aria-label="Course">
   <div class="game" id="game">
@@ -1068,17 +1169,18 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
       <svg viewBox="0 0 40 40" aria-hidden="true"><circle class="ring-bg" cx="20" cy="20" r="15.9" pathLength="100"/><circle class="ring-fill" id="g-ring-fill" cx="20" cy="20" r="15.9" pathLength="100"/></svg>
       <span class="g-ring-t"><b id="g-min">0 of 5</b> min today<span class="g-streak" id="g-streak"></span></span>
     </button>
+    <button type="button" class="btn next-lesson" id="course-next" hidden><span><small>Next lesson</small><b id="course-next-name"></b></span><span aria-hidden="true">→</span></button>
     <button type="button" class="set-go" id="set-go" hidden>Play today's set</button>
   </div>
   <div class="doors" id="doors" hidden>
-    <h2>Where do you want to start?</h2>
-    <p class="hint">Every step is open whatever you pick. This only decides what is next up.</p>
+    <h2>Where would you like to start?</h2>
+    <p class="hint">Choose a starting point and pace. You can explore every lesson.</p>
     <div class="door-row">
-      <button type="button" class="door" data-place="new"><strong>New to this</strong><span>Start with one note on one chord.</span></button>
-      <button type="button" class="door" data-place="arps"><strong>I know my arpeggios</strong><span>Start at the major 2-5-1. The single chords are marked as skipped.</span></button>
-      <button type="button" class="door" data-place="tunes"><strong>I play tunes</strong><span>Start on Autumn Leaves. Everything before it is marked as skipped.</span></button>
+      <button type="button" class="door" data-place="new"><strong>New to this</strong><span>Play the open low E with the beat, then find the bass notes of a chord change.</span></button>
+      <button type="button" class="door" data-place="arps"><strong>I know my arpeggios</strong><span>Play through Dm7, G7 and Cmaj7 in one position. Skip the single-chord drills.</span></button>
+      <button type="button" class="door" data-place="tunes"><strong>I play tunes</strong><span>Start with Autumn Leaves. Follow its form, connect chord tones and build a solo.</span></button>
     </div>
-    <button type="button" class="link-btn" id="door-warm">New to the page? Warm up first: six small quests on the Practice page.</button>
+    <button type="button" class="link-btn" id="door-warm">Take a tour of the practice controls</button>
   </div>
   <div class="path" id="path"></div>
   <div class="course-foot"><button type="button" id="course-reset" class="btn ghost small">Reset progress</button></div>
@@ -1106,7 +1208,7 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
     <div class="cs-text">
       <span class="cs-top"><button type="button" id="cs-leave" class="cs-back">Course</button><span class="cs-unit" id="cs-unit"></span></span>
       <strong id="cs-title"></strong>
-      <span id="cs-tip"></span>
+      <details class="playing-cue" id="playing-cue" open><summary>Playing cue</summary><span id="cs-tip"></span></details>
     </div>
     <div class="cs-mid">
       <div class="cs-track" id="cs-track" role="img"></div>
@@ -1115,6 +1217,7 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
     <div class="cs-btns">
       <button type="button" id="cs-next" class="btn ghost">Next step</button>
       <button type="button" id="cs-slower" class="btn ghost" hidden>Slower</button>
+      <button type="button" id="cs-check" class="btn ghost" hidden>Check this tempo</button>
       <button type="button" id="cs-mark" class="btn ghost mark-t" aria-pressed="false" hidden><span class="mk" aria-hidden="true"></span><span id="cs-mark-t"></span></button>
       <button type="button" id="cs-prove" class="btn" title="Mark this step as known and go to the next one">I know this, skip it</button>
       <button type="button" id="cs-setstop" class="btn ghost" hidden>Stop the set</button>
@@ -1334,7 +1437,7 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
   <div class="seg" role="radiogroup" aria-labelledby="l-goal" data-goal>
     <button type="button" role="radio" data-val="5">5 minutes</button><button type="button" role="radio" data-val="10">10 minutes</button><button type="button" role="radio" data-val="15">15 minutes</button>
   </div>
-  <p class="hint">Minutes of playing, on either page. Today's set is as long as the goal.</p>
+  <p class="hint">Playing on either page counts towards your goal. The goal sets how many exercises go into today’s set. Its length depends on your tempo and the tunes.</p>
 </div>
 <div class="pop" id="pop-span" role="dialog" aria-labelledby="l-span" data-layer data-pick="close" hidden>
   <p class="pop-title" id="l-span">Reach</p>
@@ -1411,6 +1514,12 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
           <option value="bossa">Bossa nova</option>
           <option value="ballad">Ballad with long chords</option>
         </select></label>
+      <label class="field"><span>Guide line</span>
+        <select id="guide-mode">
+          <option value="always">Play every bar</option>
+          <option value="trade">Trade fours with me</option>
+          <option value="off">Backing only</option>
+        </select></label>
       <div class="row">
         <label class="check"><input type="checkbox" id="countin"> Count-in</label>
         <label class="check"><input type="checkbox" id="click24"> Click on 2 and 4</label>
@@ -1463,10 +1572,10 @@ body:not(.has-test) [data-test-mode] { display: none !important; }
       <dl class="where-list">
         <dt>Speed trainer</dt><dd>Under Sound. Set a start and an end tempo and a step; each time the loop comes round the tempo goes up by the step.</dd>
         <dt data-test-mode>Test mode</dt><dd data-test-mode>Under Sound. It listens through the microphone and marks each note right, late or missed. Calibrate it once first.</dd>
-        <dt>Backing rhythm</dt><dd>Under Sound. Swing, bossa nova or ballad; each tune starts with its own.</dd>
+        <dt>Backing rhythm</dt><dd>Choose swing, bossa nova or ballad in Sound. Under Guide line, trade four bars each with the trainer or leave the whole line to your guitar.</dd>
         <dt>Templates</dt><dd>Under More, on the pattern row. A template is a pattern you can put on any tune.</dd>
         <dt>Exercises</dt><dd>Under Saved. An exercise keeps the tune, the looped bars, the pattern and the tempo, and can be passed on as a code.</dd>
-        <dt>Course</dt><dd>Its own page: eleven modules from the triad of one chord to whole tunes, every position and every key. A module opens by playing a demo of where it ends; if you can already play that, skip the module. Open a step and you see only that lesson; Course in the top bar goes back to the path. Each step earns up to three stars by tempo, and once you have played a step, "Play today's set" picks a short session for you.</dd>
+        <dt>Course</dt><dd>Start on an open string, a major cadence or Autumn Leaves. Each lesson names a starting note and something to listen for. Play the pass, then say how it felt. A clean pass at a target tempo can earn a star when you confirm it. Today’s set mixes new work with review based on your answers.</dd>
       </dl>
     </div>
     <div class="sec">
