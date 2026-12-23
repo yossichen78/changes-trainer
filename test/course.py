@@ -1,6 +1,6 @@
-"""The course: its shape (five chapters, every step opens and plays in the right frets and key), the doors, the brief's
-tempo, the first pass, the question and its three answers, "Again, faster", the slower-tempo stepper, practice (rising,
-Slower, Move on, the mark), stars by tempo held, steps that set the position or the key, today's set (the question
+"""The course: its shape (eleven modules, every step opens and plays in the right frets and key), the doors, the brief's
+tempo, the first pass, the question and its three answers, "Again, faster", the slower-tempo stepper, practice (steady,
+Slower, Move on, the mark), self-checked tempo stars, steps that set the position or the key, today's set (the question
 timing out, and each answer), progress from before the course was rebuilt starting over, a reload in the middle of
 practice, "I know this", test out, Reset progress, the ring and the streak, and test mode. Takes about six minutes.
 The course page shows the path or a lesson, never both: to_path() goes back to the path."""
@@ -109,6 +109,8 @@ with sync_playwright() as p:
     shape = pg.evaluate("""() => { const out = { chapters: [], steps: window.__ctSteps().length, bad: [] };
       for (const id of window.__ctSteps()) { const r = window.__ctProbe(id);
         if (r.notes < r.bars || r.frets[0] < r.pos - 1 || r.frets[1] > r.pos + 5) out.bad.push([id, r.notes, r.frets, r.pos]);
+        if (!r.tip || !r.listen || !r.check?.endsWith('?')) out.bad.push([id, 'missing lesson guidance']);
+        if (id.startsWith('tune-') && (!r.passage || r.passage.from < 0 || r.passage.to >= r.bars || r.passage.from > r.passage.to)) out.bad.push([id, 'invalid passage']);
         if (/^(cg|pos|keys|con)-/.test(id)) (out.neck = out.neck || []).push(id + ' ' + r.key + ' pos ' + r.pos + ' frets ' + r.frets.join('-') + ' first note ' + r.first); }
       return out; }""")
     print('course shape  :', shape['steps'], 'steps | steps without notes or outside their frets:', shape['bad'])
@@ -116,7 +118,7 @@ with sync_playwright() as p:
     print('  positions   :', ' | '.join(x.split(' first')[0] for x in neck if '/arp' in x and not x.startswith('con')))
     print('  connected   :', ' | '.join(x.split(' ')[0] + ' starts on ' + x.split('first note ')[1] for x in neck if x.startswith('con-')))
     print('  every key   :', ' | '.join(x.split('/')[1].split(' pos')[0] for x in neck if x.startswith('keys-251')))
-    if shape['steps'] != 193 or shape['bad']: errors.append('course shape: %s' % shape['bad'])
+    if shape['steps'] != 196 or shape['bad']: errors.append('course shape: %s' % shape['bad'])
     pg.context.close()
     pg = page(b)
     pg.click('[data-place="new"]'); pg.wait_for_timeout(300)
@@ -124,6 +126,15 @@ with sync_playwright() as p:
     for ch in pg.locator('.chap').all():
         print('  module      :', ch.locator('.chap-t').inner_text(), '|', ', '.join('%s' % t for t in ch.locator('.station .st-t').all_inner_texts()).replace('\n', ' '))
     print('  path shows  : star targets', pg.locator('.targets').count(), "| today's set before any step", pg.is_visible('#set-go'), '| transport', pg.is_visible('#transport'), '| lesson', pg.is_visible('#course-strip'))
+    open_step(pg, 'tune-blue-bossa/arp')
+    pg.get_by_role('button', name='Loop bars 9–12 in Practice').click()
+    pg.wait_for_selector('body[data-view="practice"]')
+    assert pg.evaluate("JSON.parse(localStorage.getItem('changes-trainer-v1')).loop") == {'from': 8, 'to': 11}
+    pg.reload()
+    pg.get_by_role('link', name='Lesson', exact=True).click()
+    pg.wait_for_selector('#brief:not([hidden])')
+    assert course(pg)['cur'] == 'tune-blue-bossa/arp' and not course(pg)['done']
+    assert pg.evaluate("JSON.parse(localStorage.getItem('changes-trainer-v1')).loop") is None
     pg.context.close()
 
     # ---------- a step that sets the position, one that sets the key, and both given back afterwards
@@ -139,8 +150,8 @@ with sync_playwright() as p:
     pg.click('#b-start'); wait_ask(pg, 20); pg.click('[data-ans="easy"]'); pg.wait_for_timeout(200); pg.click('#a-main'); pg.wait_for_timeout(300)
     print('  next step   :', pg.inner_text('#b-head'), '|', where())
     open_step(pg, 'm251/arp')
-    print('  plain step  :', pg.inner_text('#b-head'), '|', where(), '| the same as before the two steps', where().split(', ')[0] == own.split(', ')[0])
-    if where().split(', ')[0] != own.split(', ')[0] or 'C minor' not in where(): errors.append('position or key not given back: ' + where())
+    print('  position V  :', pg.inner_text('#b-head'), '|', where())
+    if pg.inner_text('#pos-out') != 'Position V' or 'C minor' not in where(): errors.append('cadence did not return to position V in C minor: ' + where())
     open_step(pg, 'pos-251-p12/triad'); to_path(pg); pg.click('.views a[data-view="practice"]'); pg.wait_for_timeout(200)
     print('  left from a position step:', where())
     if where().split(', ')[0] != own.split(', ')[0]: errors.append('position not given back on leaving')
@@ -164,7 +175,7 @@ with sync_playwright() as p:
     pg = page(b, "window.__ctToday = '2026-03-01'")
     pg.click('[data-place="new"]'); pg.wait_for_timeout(300)
     no_countin(pg)
-    pg.click('.d-btns [data-act="start"]'); pg.wait_for_timeout(300)
+    open_step(pg, 'maj/triad')
     print('brief         :', pg.inner_text('#b-head'), '|', pg.inner_text('.b-tempo').replace('\n', ' '), '| playing', pg.inner_text('#play-label'), '| buttons', pg.locator('#brief button:visible').all_inner_texts())
     pg.click('#b-up'); pg.click('#b-up'); pg.wait_for_timeout(100)
     print('  plus twice  :', pg.inner_text('#b-bpm'), 'bpm | saved quarter-note base', base(pg)['quarter'], '| transport tempo', pg.input_value('#tempo-num'))
@@ -197,7 +208,10 @@ with sync_playwright() as p:
     to_tempo(pg, 120); pg.click('#b-start')
     wait_ask(pg, 15)
     print('pass at 120   :', ask(pg), '|', rec(pg, 'maj/triad'))
+    assert not course(pg)['done'].get('maj/triad', {}).get('stars')
     pg.click('[data-ans="easy"]'); pg.wait_for_timeout(200)
+    assert course(pg)['done']['maj/triad']['due'] == '2026-03-02'
+    assert course(pg)['done']['maj/triad']['stars'] == 2
     print('Easy          : quarter-note base now', base(pg)['quarter'], '|', pg.inner_text('#a-facts'), '| buttons', pg.locator('#ask button:visible').all_inner_texts())
     pg.click('#a-alt'); pg.wait_for_timeout(500)
     print('Again, faster : tempo', pg.input_value('#tempo-num'), '|', pg.inner_text('#cs-status'))
@@ -218,28 +232,22 @@ with sync_playwright() as p:
     pg.click('#a-main'); pg.wait_for_timeout(600)
     print('  Practise at', pick, ': quarter-note base', base(pg)['quarter'], '| tempo', pg.input_value('#tempo-num'), '| playing', pg.inner_text('#play-label'), '|', pg.inner_text('#cs-status'))
     print('               lesson card:', pg.locator('.cs-btns button:visible').all_inner_texts())
-    # practice rises each time round (4 bars)
-    t0 = int(pg.input_value('#tempo-num')); temps = [t0]
-    for _ in range(14):
-        pg.wait_for_timeout(1000); t = int(pg.input_value('#tempo-num'))
-        if t != temps[-1]: temps.append(t)
-        if len(temps) >= 4: break
-    print('practice      : tempos seen', temps, '|', pg.inner_text('#cs-status'))
-    pg.click('#cs-slower'); pg.wait_for_timeout(200)
+    assert pg.get_attribute('#cs-mark', 'aria-pressed') == 'true'
+    assert course(pg)['done']['maj/triad']['retryBpm'] == int(pick)
+    assert course(pg)['done']['maj/triad']['due'] == '2026-03-01'
+    pg.wait_for_timeout(9500)
+    assert pg.input_value('#tempo-num') == pick
+    pg.click('#cs-slower')
     t1 = int(pg.input_value('#tempo-num'))
-    print('Slower        :', temps[-1], 'to', t1, '| still playing', pg.inner_text('#play-label'))
-    for _ in range(10):
-        pg.wait_for_timeout(1000)
-        if int(pg.input_value('#tempo-num')) > t1: break
-    print('  rising again:', pg.input_value('#tempo-num'))
-    pg.click('#cs-mark'); pg.wait_for_timeout(200)
-    print('Mark          : pressed', pg.get_attribute('#cs-mark', 'aria-pressed'), '|', pg.inner_text('#cs-mark'), '|', rec(pg, 'maj/triad'),
-          '| node marked', pg.locator('.node.more[data-step="maj/triad"]').count(), '| station', pg.inner_text('.station[data-unit="maj"] .st-m'))
-    pg.click('#cs-mark'); pg.wait_for_timeout(100); print('  toggle off  :', pg.get_attribute('#cs-mark', 'aria-pressed'), '|', rec(pg, 'maj/triad'))
-    pg.click('#cs-mark'); pg.wait_for_timeout(100)
+    assert t1 < int(pick)
+    pg.click('#cs-mark')
+    assert pg.get_attribute('#cs-mark', 'aria-pressed') == 'false'
+    pg.click('#cs-mark')
     pg.screenshot(path='/tmp/shots/course-practice.png')
     # a reload in the middle of practice
+    pg.click('#tempo-up')
     tnow = pg.input_value('#tempo-num')
+    assert course(pg)['prac']['bpm'] == int(tnow)
     pg.reload(); pg.wait_for_timeout(600)
     print('reload        : at', tnow, 'bpm before | after: step', pg.inner_text('#cs-title'), '| tempo', pg.input_value('#tempo-num'), '|', pg.inner_text('#cs-status'), '| controls', pg.locator('.cs-btns button:visible').all_inner_texts())
     no_countin(pg)
@@ -257,6 +265,8 @@ with sync_playwright() as p:
     pg.click('#a-alt'); wait_ask(pg, 20)
     played = pg.input_value('#tempo-num')
     pg.click('[data-ans="work"]'); pg.wait_for_timeout(500)
+    pg.click('#cs-check'); assert wait_ask(pg, 20)
+    pg.click('[data-ans="work"]')
     print('Needs work    : played', played, '| practice from', pg.input_value('#tempo-num'), '| quarter-note base unchanged', base(pg)['quarter'], '|', pg.inner_text('#cs-status'))
     pg.click('#stop'); pg.wait_for_timeout(200)
     print('  Stop        :', pg.inner_text('#cs-status'))
@@ -279,7 +289,11 @@ with sync_playwright() as p:
     pg.click('.stn.open [data-act="test"]'); pg.wait_for_timeout(400)
     print('test out      :', pg.inner_text('#cs-title'), '| tempo', pg.input_value('#tempo-num'), '|', pg.inner_text('#cs-status'))
     print('  card shown  :', wait_result(pg, 20), '|', pg.inner_text('#result').replace('\n', ' / '), '| buttons', pg.locator('#result button:visible').all_inner_texts())
+    assert pg.get_attribute('#result', 'data-kind') == 'confirm'
+    assert all(not v['stars'] for k, v in course(pg)['done'].items() if k.startswith('min/'))
+    pg.click('#r-next')
     done = course(pg)['done']
+    assert all(done['min/' + sid]['stars'] for sid in ['triad', 'arp', 'scale'])
     print('               min steps with a star:', sum(1 for k, v in done.items() if k.startswith('min/') and v['stars'] >= 1), 'of', pg.evaluate("window.__ctSteps().filter((x) => x.indexOf('min/') === 0).length"), '| points', pts, 'to', course(pg)['pts'])
     pg.click('#r-next'); pg.wait_for_timeout(400)
     print('  next unit   : brief', pg.is_visible('#brief'), pg.inner_text('#b-where'))
@@ -303,11 +317,12 @@ with sync_playwright() as p:
 
     # ---------- today's set: each item one first pass, the question with a countdown, no practice inside
     saved = {'course': {'v': 4, 'place': 'new', 'goal': 5, 'seen': {'m1': True}, 'done': {
-        'maj/triad': {'n': 3, 'bpm': 140, 'at': 1767225600000, 'stars': 2}, 'maj/arp': {'n': 1, 'bpm': 92, 'at': 1772323200000, 'stars': 1},
+        'maj/triad': {'n': 3, 'bpm': 160, 'at': 1767225600000, 'stars': 3}, 'maj/arp': {'n': 1, 'bpm': 92, 'at': 1772323200000, 'stars': 1},
         'maj/scale': {'n': 1, 'bpm': 0, 'at': 1772409600000, 'stars': 0}, 'min/triad': {'n': 2, 'bpm': 120, 'at': 1772409600000, 'stars': 2, 'more': True}}}}
     pg = page(b, "window.__ctToday = '2026-03-03'; window.__ctPassBars = 4", saved)
     for line in pg.evaluate("window.__ctSetPlan()"): print('set picks     :', line)
-    print('  marked step first:', pg.evaluate("window.__ctSetPlan()")[0].startswith('min/triad'))
+    plan = pg.evaluate("window.__ctSetPlan()")
+    assert plan[0].startswith('min/triad') and any(line.startswith('maj/triad') for line in plan)
     no_countin(pg)
     b0 = base(pg)
     pg.click('#set-go'); pg.wait_for_timeout(400)
@@ -324,6 +339,7 @@ with sync_playwright() as p:
         if i == 0:
             pg.screenshot(path='/tmp/shots/course-set-question.png')
             pg.wait_for_timeout(8600)
+            assert not course(pg)['done']['min/triad'].get('answeredOn')
             print('  no answer   : moved on to', pg.inner_text('#b-head') if pg.is_visible('#brief') else '?', '| base unchanged', base(pg) == b0, '|', rec(pg, 'min/triad'), '(the mark stays)')
         else:
             sid = course(pg)['cur']; k = pg.evaluate("() => document.querySelector('#line-meta').textContent")
@@ -366,6 +382,51 @@ with sync_playwright() as p:
           '| lesson shown, path away', pg.is_visible('#course-strip') and not pg.is_visible('#path'))
     pg.context.close()
 
+    for level, end in [('new', 7), ('arps', 11), ('tunes', 19)]:
+        saved = {'course': {'v': 4, 'place': level, 'done': {
+            'tune-autumn-leaves/root': {'more': True, 'n': 1, 'stars': 0, 'at': 0}}}}
+        pg = page(b, saved=saved)
+        pg.click('#set-go')
+        loop = pg.evaluate("JSON.parse(localStorage.getItem('changes-trainer-v1')).loop")
+        assert loop == {'from': 4, 'to': end}
+        assert pg.inner_text('#b-tnote').startswith('Bars 5–' + str(end + 1))
+        pg.context.close()
+
+    for all_known in [True, False]:
+        pg = page(b)
+        ids = pg.evaluate('window.__ctSteps()')
+        done = {sid: {'n': 0, 'known': True, 'stars': 0} for sid in ids}
+        if not all_known:
+            done['tune-stella-by-starlight/arp'] = {'n': 1, 'stars': 3, 'at': 1}
+        saved = {'v': 4, 'place': 'tunes', 'done': done, 'skip': {'first-notes': True}}
+        pg.evaluate("(course) => localStorage.setItem('changes-trainer-v1', JSON.stringify({course}))", saved)
+        pg.reload()
+        assert pg.is_hidden('#course-next') == all_known
+        assert pg.is_hidden('#set-go') == all_known
+        if not all_known:
+            assert pg.evaluate('window.__ctSetPlan()')[0].startswith('tune-stella-by-starlight/arp')
+            pg.click('#course-next')
+            assert course(pg)['cur'] == 'tune-stella-by-starlight/arp'
+        pg.context.close()
+
+    # A second clean recall after an interval advances it once per calendar day.
+    saved = {'course': {'v': 4, 'place': 'arps', 'done': {
+        '251/arp': {'n': 1, 'stars': 2, 'bpm': 126, 'answeredOn': '2026-03-01',
+                    'interval': 1, 'due': '2026-03-02', 'retryBpm': 120}}}}
+    pg = page(b, "window.__ctPassBars = 1; window.__ctToday = '2026-03-02'", saved)
+    no_countin(pg)
+    for attempt in range(2):
+        open_step(pg, '251/arp')
+        pg.click('#b-start'); assert wait_ask(pg, 8)
+        pg.click('[data-ans="easy"]')
+        r = course(pg)['done']['251/arp']
+        assert r['interval'] == 3 and r['due'] == '2026-03-05'
+        assert not any(line.startswith('251/arp ') for line in pg.evaluate('window.__ctSetPlan()'))
+        pg.reload(); pg.wait_for_timeout(200)
+    pg.evaluate("window.__ctToday = '2026-03-05'")
+    assert any(line.startswith('251/arp ') for line in pg.evaluate('window.__ctSetPlan()'))
+    pg.context.close()
+
     # ---------- the ring and the streak across days, with practice time sped up 120 times
     pg = page(b, "window.__ctToday = '2026-03-01'; window.__ctClock = 120")
     pg.click('[data-place="new"]'); pg.wait_for_timeout(200)
@@ -388,9 +449,11 @@ with sync_playwright() as p:
         pg.click('[data-place="new"]'); pg.wait_for_timeout(300)
         no_countin(pg)
         check(pg, '#test-on'); pg.wait_for_timeout(300); fill(pg, '#mic-latency', '0'); close(pg)
+        pg.click('.station[data-unit="maj"]'); pg.wait_for_timeout(200)
         pg.click('.stn.open [data-act="test"]'); pg.wait_for_timeout(300)
         print('test mode, %s, test out: %s' % (name, pg.inner_text('#cs-status')))
         print('  card shown  :', wait_result(pg, 20), '|', pg.inner_text('#result').replace('\n', ' / '))
+        assert pg.get_attribute('#result', 'data-pass') == ('yes' if name == 'good player' else 'no')
         to_path(pg)
         pg.click('.stn.open [data-act="start"]'); pg.wait_for_timeout(300); to_tempo(pg, 999); pg.click('#b-start')
         print('  first pass at 180: question', wait_ask(pg, 25), '|', ask(pg), '|', rec(pg, course(pg)['cur']))

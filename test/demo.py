@@ -31,9 +31,9 @@ def to_path(pg):
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=_env.CHROME, args=['--no-sandbox', '--autoplay-policy=no-user-gesture-required'])
 
-    # ---------- a new player presses Start: the whole demo of module 1 plays first, at its real length
+    # ---------- entering the first triad plays the module demo at its real length
     pg = page(b)
-    pg.click('[data-place="new"]'); pg.wait_for_timeout(300)
+    pg.click('[data-place="new"]'); pg.click('.station[data-unit="maj"]'); pg.wait_for_timeout(300)
     print('path          :', [t.replace('\n', ' ') for t in pg.locator('.chap.open .mod-row button').all_inner_texts()], '| modules', pg.locator('.chap').count())
     pg.click('.d-btns [data-act="start"]'); t0 = pg.evaluate('performance.now()')
     seen = []
@@ -75,7 +75,7 @@ with sync_playwright() as p:
 
     # ---------- skipping modules, with short demos
     pg = page(b, "window.__ctDemoBars = 1")
-    pg.click('[data-place="new"]'); pg.wait_for_timeout(300)
+    pg.click('[data-place="new"]'); pg.click('.station[data-unit="maj"]'); pg.wait_for_timeout(300)
     pg.click('.d-btns [data-act="start"]'); pg.wait_for_selector('#demo:visible', timeout=40000)
     for want in ['Module 2', 'Module 3']:
         pg.click('#dm-skip'); pg.wait_for_timeout(700)
@@ -140,7 +140,7 @@ with sync_playwright() as p:
     FLOOR = "(() => { const t = document.getElementById('transport').getBoundingClientRect(); return t.height ? t.top + 1 : innerHeight + 0.5; })()"
     for name, w, h, touch in SIZES:
         pg = page(b, "window.__ctDemoBars = 1", w, h, touch)
-        pg.click('[data-place="new"]'); pg.wait_for_timeout(300)
+        pg.click('[data-place="new"]'); pg.click('.station[data-unit="maj"]'); pg.wait_for_timeout(300)
         pg.locator('.d-btns [data-act="start"]').scroll_into_view_if_needed(); pg.click('.d-btns [data-act="start"]'); pg.wait_for_timeout(1400)
         on = lambda sel: pg.evaluate("(sel) => [...document.querySelectorAll(sel)].filter((e) => e.offsetParent).map((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= FLOOR && r.left >= 0 && r.right <= innerWidth + 0.5 && r.height >= (matchMedia('(pointer: coarse)').matches ? 40 : 24); })".replace('FLOOR', FLOOR), sel)
         d = on('#cs-demoskip, #cs-leave') + [pg.is_visible('#play')]
